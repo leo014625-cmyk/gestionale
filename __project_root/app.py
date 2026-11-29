@@ -5545,7 +5545,27 @@ def bot_dashboard():
         """
         cur.execute(q)
         clienti = cur.fetchall()
-    return render_template("06_bot/06_bot_dashboard.html", pref=pref, counts=counts, clienti=clienti)
+    tg_cfg_safe = {}
+    try:
+        from telegram_bot import get_telegram_config, _mask_token, get_recent_tg_logs
+        raw_tg = get_telegram_config()
+        tg_cfg_safe = {
+            "has_token": bool(raw_tg.get("bot_token")),
+            "bot_token_masked": _mask_token(raw_tg.get("bot_token")),
+            "chat_id": raw_tg.get("chat_id") or "",
+            "public_url": raw_tg.get("public_url") or "",
+            "webhook_secret": raw_tg.get("webhook_secret") or "",
+            "daily_enabled": raw_tg.get("daily_enabled", "1"),
+            "daily_time": raw_tg.get("daily_time", "18:30"),
+            "daily_include_orders": raw_tg.get("daily_include_orders", "1"),
+            "daily_include_revenue": raw_tg.get("daily_include_revenue", "1"),
+            "last_daily_sent_date": raw_tg.get("last_daily_sent_date", ""),
+            "bot_username": raw_tg.get("bot_username", ""),
+            "logs": get_recent_tg_logs(15),
+        }
+    except Exception as _tg_e:
+        print(f"Warning loading tg_cfg in bot_dashboard: {_tg_e}")
+    return render_template("06_bot/06_bot_dashboard.html", pref=pref, counts=counts, clienti=clienti, tg_config=tg_cfg_safe)
 
 @app.route("/bot/api/toggle-preferenza", methods=["POST"])
 @login_required
@@ -6721,108 +6741,7 @@ def api_crea_volantino_scadenze_veloce():
     })
 
 
-@app.route('/telegram/webhook', methods=['POST'])
-def telegram_webhook():
-    """
-    Webhook per Bot Telegram: permette di inviare dal cellulare un PDF ordine, un PDF scadenze,
-    o un messaggio di testo ('ORDINE ...', 'PESCE: ...', 'SCADENZE: ...') e ricevere subito
-    la registrazione dell'ordine o la lista clienti con i messaggi preimpostati.
-    """
-    from ai_agent import parse_daily_order_pdf_or_text, register_daily_order_in_db, match_daily_fish_list, match_scadenze_list
-
-    update = request.get_json(silent=True) or {}
-    msg = update.get("message") or update.get("edited_message") or {}
-    chat_id = (msg.get("chat") or {}).get("id")
-    text = (msg.get("text") or msg.get("caption") or "").strip()
-    doc = msg.get("document") or {}
-    tg_token = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
-
-    def reply_tg(reply_text: str):
-        if tg_token and chat_id:
-            try:
-                requests.post(
-                    f"https://api.telegram.org/bot{tg_token}/sendMessage",
-                    json={"chat_id": chat_id, "text": reply_text},
-                    timeout=10,
-                )
-            except Exception as e:
-                print(f"Telegram send error: {e}")
-
-    low = text.lower()
-    pdf_path = None
-    if doc and str(doc.get("file_name") or "").lower().endswith(".pdf") and tg_token:
-        try:
-            f_id = doc.get("file_id")
-            r_meta = requests.get(f"https://api.telegram.org/bot{tg_token}/getFile?file_id={f_id}", timeout=10).json()
-            f_path = (r_meta.get("result") or {}).get("file_path")
-            if f_path:
-                pdf_bytes = requests.get(f"https://api.telegram.org/file/bot{tg_token}/{f_path}", timeout=15).content
-                pdf_path = f"/tmp/tg_{int(time.time())}.pdf"
-                with open(pdf_path, "wb") as wf:
-                    wf.write(pdf_bytes)
-        except Exception as e:
-            print(f"Telegram PDF download error: {e}")
-
-    try:
-        if low.startswith(("pesce", "ittico")):
-            res = match_daily_fish_list(raw_text=text)
-            if res.get("ok"):
-                lines = [
-                    f"🐟 {c['cliente_nome']} ({c['num_match_diretti']} prodotti)\n{c['messaggio_whatsapp']}"
-                    for c in res.get("clienti_target", [])[:8]
-                ]
-                reply_tg(f"✅ Matching Pesce Locale ({res['totale_clienti_diretti']} clienti diretti):\n\n" + "\n\n---\n\n".join(lines))
-                return jsonify(res)
-        elif low.startswith("scadenz") or (pdf_path and "scad" in (str(doc.get("file_name") or "").lower() + " " + low)):
-            items_sc = None
-            if pdf_path:
-                offs = parse_promo_scadenze_from_pdf(pdf_path) or parse_scadenze_from_pdf(pdf_path)
-                if offs:
-                    items_sc = [
-                        {
-                            "codice": o.get("code") or "",
-                            "nome": o.get("name") or "",
-                            "prezzo": o.get("price") or 0,
-                            "um": o.get("um") or "PZ",
-                            "scadenza": o.get("scadenza") or "",
-                            "quantita": o.get("quantita") or "Disp.",
-                        }
-                        for o in offs
-                    ]
-            res = match_scadenze_list(raw_text=text, items=items_sc)
-            if res.get("ok"):
-                lines = [
-                    f"⏳ {c['cliente_nome']} ({c['num_prodotti']} prod.)\n{c['messaggio_whatsapp']}"
-                    for c in res.get("clienti_target", [])[:8]
-                ]
-                reply_tg(f"✅ Matching Lista Scadenze ({res['totale_clienti_abbinati']} clienti):\n\n" + "\n\n---\n\n".join(lines))
-                return jsonify(res)
-        elif pdf_path or low.startswith("ordine"):
-            p_ord = parse_daily_order_pdf_or_text(pdf_path=pdf_path, raw_text=text)
-            if p_ord.get("detected_cliente_id"):
-                r_ord = register_daily_order_in_db(
-                    cliente_id=p_ord["detected_cliente_id"],
-                    data_ordine_str=p_ord.get("detected_date"),
-                    items=p_ord.get("items"),
-                    note="Da Telegram Bot",
-                    explicit_totale=p_ord.get("totale_ordine"),
-                )
-                msg_out = r_ord.get("message", "Ordine registrato!")
-                if r_ord.get("upsell_wa_text"):
-                    msg_out += f"\n\n💡 Messaggio Upsell Prodotti Mancanti:\n{r_ord['upsell_wa_text']}"
-                reply_tg(msg_out)
-                return jsonify(r_ord)
-            else:
-                reply_tg("⚠️ Ordine letto ma non ho trovato il nome del cliente. Scrivi il nome del cliente nella didascalia del PDF.")
-                return jsonify({"ok": False, "parsed": p_ord})
-    finally:
-        if pdf_path and os.path.exists(pdf_path):
-            try:
-                os.remove(pdf_path)
-            except Exception:
-                pass
-
-    return jsonify({"ok": True})
+# Nota: il webhook Telegram avanzato (`/telegram/webhook`) è gestito dal blueprint `telegram_bot.py`
 
 # ============================
 # API: Listino Prezzi & Referenze Cliente
@@ -12931,7 +12850,20 @@ try:
         extract_pdf_fn=extract_products_from_pdf_robust,
         get_openai_cfg_fn=get_openai_config
     )
-    print("✅ Agente AI & Volantini 3.0 inizializzati correttamente")
+    from telegram_bot import init_telegram_bot
+    init_telegram_bot(
+        app=app,
+        get_db_fn=get_db,
+        sa_db=db,
+        volantino_model=VolantinoBeta,
+        parse_promo_scadenze_fn=parse_promo_scadenze_from_pdf,
+        parse_scadenze_fn=parse_scadenze_from_pdf,
+        parse_offers_fn=parse_offers_from_pdf,
+        extract_products_pdf_fn=extract_products_from_pdf_robust,
+        build_scadenze_beta_pages_fn=build_scadenze_beta_layout_pages,
+        base_dir=BASE_DIR,
+    )
+    print("✅ Agente AI, Volantini 3.0 & Bot Telegram inizializzati correttamente")
 except Exception as _e_ai:
     print(f"⚠️ Errore inizializzazione Agente AI / Volantini 3.0: {_e_ai}")
 

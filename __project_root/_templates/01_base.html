@@ -1004,8 +1004,8 @@
 
       <li class="nav-item">
         <a class="nav-link {% if request.path.startswith('/bot') %}active{% endif %}" href="{{ url_for('bot_dashboard') }}">
-          <i class="bi bi-robot"></i>
-          <span>Bot WhatsApp</span>
+          <i class="bi bi-telegram"></i>
+          <span>Bot Telegram</span>
         </a>
       </li>
 
@@ -1063,7 +1063,7 @@
           {% elif request.path.startswith('/volantini-3') %}
             <span class="active-crumb">Volantini 3.0 AI</span>
           {% elif request.path.startswith('/bot') %}
-            <span class="active-crumb">Bot WhatsApp</span>
+            <span class="active-crumb">Bot Telegram &amp; Assistente</span>
           {% else %}
             <span class="active-crumb">Dashboard Direzionale</span>
           {% endif %}
@@ -1143,8 +1143,8 @@
               <span><i class="bi bi-bar-chart-line-fill text-primary me-2"></i><strong>Statistiche Lavoro</strong></span>
               <span class="badge bg-light text-muted">BI</span>
             </a>
-            <a href="{{ url_for('bot_dashboard') }}" class="cmd-palette-item" data-kw="bot whatsapp campagne">
-              <span><i class="bi bi-robot text-success me-2"></i><strong>Bot WhatsApp</strong></span>
+            <a href="{{ url_for('bot_dashboard') }}" class="cmd-palette-item" data-kw="bot telegram ordini fatturato scadenze promemoria">
+              <span><i class="bi bi-telegram text-info me-2"></i><strong>Bot Telegram</strong></span>
               <span class="badge bg-light text-muted">Bot</span>
             </a>
           </div>
