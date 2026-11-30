@@ -5554,6 +5554,7 @@ def bot_dashboard():
             "bot_token_masked": _mask_token(raw_tg.get("bot_token")),
             "chat_id": raw_tg.get("chat_id") or "",
             "public_url": raw_tg.get("public_url") or "",
+            "connection_mode": raw_tg.get("connection_mode", "auto"),
             "webhook_secret": raw_tg.get("webhook_secret") or "",
             "daily_enabled": raw_tg.get("daily_enabled", "1"),
             "daily_time": raw_tg.get("daily_time", "18:30"),
@@ -12850,6 +12851,15 @@ try:
         extract_pdf_fn=extract_products_from_pdf_robust,
         get_openai_cfg_fn=get_openai_config
     )
+    print("✅ Agente AI & Volantini 3.0 inizializzati correttamente")
+except Exception as _e_ai:
+    traceback.print_exc()
+    print(f"⚠️ Errore inizializzazione Agente AI / Volantini 3.0: {_e_ai}")
+
+try:
+    import sys as _sys
+    if BASE_DIR not in _sys.path:
+        _sys.path.insert(0, BASE_DIR)
     from telegram_bot import init_telegram_bot
     init_telegram_bot(
         app=app,
@@ -12863,9 +12873,10 @@ try:
         build_scadenze_beta_pages_fn=build_scadenze_beta_layout_pages,
         base_dir=BASE_DIR,
     )
-    print("✅ Agente AI, Volantini 3.0 & Bot Telegram inizializzati correttamente")
-except Exception as _e_ai:
-    print(f"⚠️ Errore inizializzazione Agente AI / Volantini 3.0: {_e_ai}")
+    print("✅ Bot Telegram inizializzato correttamente")
+except Exception as _e_tg:
+    traceback.print_exc()
+    print(f"⚠️ Errore inizializzazione Bot Telegram: {_e_tg}")
 
 # ============================
 # AVVIO APP

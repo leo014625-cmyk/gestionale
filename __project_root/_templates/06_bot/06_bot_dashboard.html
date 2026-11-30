@@ -261,6 +261,7 @@
               <label class="form-label small fw-bold">Bot Token (da @BotFather)</label>
               <input type="text" id="tg-bot-token" class="form-control styled-input font-monospace"
                      placeholder="{% if tg.get('has_token') %}{{ tg.get('bot_token_masked') }} (già salvato — incolla solo per cambiarlo){% else %}es. 1234567890:AAF...{% endif %}">
+              <small class="text-muted">Contiene sempre i due punti <code>:</code> — es. <code>1234567890:AAF...</code> (non inserire qui il Chat ID).</small>
             </div>
 
             <div class="mb-3">
@@ -271,15 +272,30 @@
                 </button>
               </label>
               <input type="text" id="tg-chat-id" class="form-control styled-input font-monospace"
-                     value="{{ tg.get('chat_id', '') }}" placeholder="es. 123456789 (o più ID separati da virgola)">
-              <small class="text-muted">Puoi sempre scrivere <code>/id</code> al bot per leggerlo.</small>
+                     value="{{ tg.get('chat_id', '') }}" placeholder="es. 123456789 (solo numeri, SENZA ':')">
+              <small class="text-muted">Solo cifre numeriche — es. <code>123456789</code>, SENZA <code>:</code> (non inserire qui il Bot Token). Scrivi <code>/id</code> al bot per leggerlo.</small>
             </div>
 
             <div class="mb-3">
               <label class="form-label small fw-bold">URL Pubblico del Sito (HTTPS per Webhook)</label>
               <input type="url" id="tg-public-url" class="form-control styled-input font-monospace"
                      value="{{ tg.get('public_url', '') }}" placeholder="https://tuo-gestionale.onrender.com">
-              <small class="text-muted">Necessario affinché Telegram consegni in tempo reale i tuoi PDF e messaggi.</small>
+              <small class="text-muted">Su Render viene promosso automaticamente a <code>https://</code>; in locale passa da solo a Long Polling.</small>
+            </div>
+
+            <div class="mb-3">
+              <label class="form-label small fw-bold d-flex justify-content-between align-items-center">
+                <span>Modalità Connessione</span>
+                <button type="button" id="btn-tg-status" class="btn btn-sm btn-outline-secondary py-0 px-2 fw-semibold">
+                  <i class="bi bi-heart-pulse me-1"></i>Verifica Stato Live
+                </button>
+              </label>
+              <select id="tg-connection-mode" class="form-select styled-select">
+                <option value="auto" {% if tg.get('connection_mode', 'auto') == 'auto' %}selected{% endif %}>Automatica (Consigliata: Webhook HTTPS online, Polling in locale)</option>
+                <option value="webhook" {% if tg.get('connection_mode') == 'webhook' %}selected{% endif %}>Webhook HTTPS (server pubblico es. Render)</option>
+                <option value="polling" {% if tg.get('connection_mode') == 'polling' %}selected{% endif %}>Long Polling (funziona anche in locale senza HTTPS)</option>
+              </select>
+              <div id="tg-live-diagnostics" class="small text-muted mt-1"></div>
             </div>
 
             <hr class="my-3">
@@ -330,6 +346,8 @@
                 </div>
               </div>
             </div>
+
+            <div id="tg-connect-feedback" class="d-none mt-3" role="alert"></div>
 
             <div class="mt-3 p-2.5 rounded-3 bg-light border small">
               <div class="fw-bold text-muted mb-1" style="font-size: 0.74rem;">ENDPOINT CRON ESTERNO (OPZIONALE SE IL SERVER VA IN SLEEP):</div>
@@ -687,24 +705,87 @@ document.addEventListener("DOMContentLoaded", () => {
   const inpToken = document.getElementById("tg-bot-token");
   const inpChatId = document.getElementById("tg-chat-id");
   const inpPublicUrl = document.getElementById("tg-public-url");
+  const selConnMode = document.getElementById("tg-connection-mode");
   const chkDailyEnabled = document.getElementById("tg-daily-enabled");
   const inpDailyTime = document.getElementById("tg-daily-time");
   const chkIncOrders = document.getElementById("tg-inc-orders");
   const chkIncRevenue = document.getElementById("tg-inc-revenue");
   const inpCronUrl = document.getElementById("tg-cron-url");
   const statusBadge = document.getElementById("tg-status-badge");
+  const feedbackBox = document.getElementById("tg-connect-feedback");
+  const liveDiagEl = document.getElementById("tg-live-diagnostics");
 
-  if (inpPublicUrl && !inpPublicUrl.value.trim() && window.location && window.location.origin) {
-    inpPublicUrl.value = window.location.origin;
+  const curOrigin = (window.location && window.location.origin) ? window.location.origin : "";
+  const isBrowserPublicHttps = /^https:\/\/(?!(localhost|127\.0\.0\.1|0\.0\.0\.0)(:|\/|$))/i.test(curOrigin);
+  if (inpPublicUrl && curOrigin) {
+    const savedPub = inpPublicUrl.value.trim();
+    const isSavedLocal = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0)(:|\/|$)/i.test(savedPub);
+    if (!savedPub || (isBrowserPublicHttps && isSavedLocal)) {
+      inpPublicUrl.value = curOrigin;
+    }
   }
-  if (inpCronUrl && inpCronUrl.value.startsWith("/") && window.location && window.location.origin) {
-    inpCronUrl.value = window.location.origin + inpCronUrl.value;
+  if (inpCronUrl && inpCronUrl.value.startsWith("/") && curOrigin) {
+    inpCronUrl.value = curOrigin + inpCronUrl.value;
+  }
+
+  function escapeHtml(s) {
+    return String(s || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function showConnectFeedback(type, htmlTitle, detailsHtml = "", startLink = "", botUsername = "") {
+    if (!feedbackBox) return;
+    const clsMap = {
+      success: "alert alert-success border-success-subtle small mb-0 mt-3",
+      warning: "alert alert-warning border-warning-subtle small mb-0 mt-3",
+      danger: "alert alert-danger border-danger-subtle small mb-0 mt-3",
+    };
+    feedbackBox.className = clsMap[type] || clsMap.danger;
+    let linkHtml = "";
+    if (startLink && /^https:\/\/t\.me\//i.test(startLink)) {
+      const botLbl = botUsername ? "@" + escapeHtml(botUsername) : "il Bot su Telegram";
+      linkHtml = `<div class="mt-2"><a href="${escapeHtml(startLink)}" target="_blank" rel="noopener" class="btn btn-sm btn-dark rounded-pill fw-semibold"><i class="bi bi-telegram me-1"></i>Apri ${botLbl} e premi AVVIA (/start)</a></div>`;
+    }
+    feedbackBox.innerHTML = `
+      <div class="fw-bold">${htmlTitle}</div>
+      ${detailsHtml ? `<div class="mt-1">${detailsHtml}</div>` : ""}
+      ${linkHtml}
+    `;
+    feedbackBox.classList.remove("d-none");
+  }
+
+  async function safeFetchJson(url, options = {}) {
+    const opts = Object.assign({ credentials: "same-origin" }, options);
+    const resp = await fetch(url, opts);
+    const contentType = (resp.headers.get("content-type") || "").toLowerCase();
+    const rawText = await resp.text();
+    let data = null;
+    if (contentType.includes("application/json")) {
+      try {
+        data = JSON.parse(rawText);
+      } catch (_) {}
+    } else {
+      try {
+        data = JSON.parse(rawText);
+      } catch (_) {}
+    }
+    if (!data || typeof data !== "object") {
+      if (resp.status === 401 || rawText.includes("<form") || rawText.toLowerCase().includes("login")) {
+        throw new Error("Sessione scaduta: ricarica la pagina ed effettua nuovamente il login.");
+      }
+      throw new Error(`Risposta server non valida (HTTP ${resp.status}).`);
+    }
+    return { okHttp: resp.ok, status: resp.status, data };
   }
 
   function collectTelegramFormPayload() {
     const payload = {
       chat_id: (inpChatId?.value || "").trim(),
       public_url: (inpPublicUrl?.value || "").trim(),
+      connection_mode: (selConnMode?.value || "auto").trim(),
       daily_enabled: Boolean(chkDailyEnabled?.checked),
       daily_time: (inpDailyTime?.value || "18:30").trim(),
       daily_include_orders: Boolean(chkIncOrders?.checked),
@@ -737,11 +818,87 @@ document.addEventListener("DOMContentLoaded", () => {
     tbody.innerHTML = logs.map(lg => `
       <tr>
         <td>${lg.direction === "in" ? '<span class="badge bg-primary-subtle text-primary">IN</span>' : '<span class="badge bg-success-subtle text-success">OUT</span>'}</td>
-        <td class="font-monospace small">${lg.chat_id || ""}</td>
-        <td class="small">${String(lg.summary || "").replace(/</g, "&lt;")}</td>
-        <td class="small text-muted font-monospace">${lg.created_at || ""}</td>
+        <td class="font-monospace small">${escapeHtml(lg.chat_id || "")}</td>
+        <td class="small">${escapeHtml(lg.summary || "")}</td>
+        <td class="small text-muted font-monospace">${escapeHtml(lg.created_at || "")}</td>
       </tr>
     `).join("");
+  }
+
+  async function checkTelegramStatus(showFeedbackOnOk = false) {
+    try {
+      const { data } = await safeFetchJson("/api/telegram/status");
+      if (!data.ok) return;
+      if (data.public_url && inpPublicUrl && !inpPublicUrl.value.trim()) {
+        inpPublicUrl.value = data.public_url;
+      }
+      if (!data.has_token) {
+        if (liveDiagEl) liveDiagEl.textContent = "Nessun Bot Token ancora configurato.";
+        return;
+      }
+      if (!data.bot_ok) {
+        if (liveDiagEl) liveDiagEl.innerHTML = `<span class="text-danger fw-semibold"><i class="bi bi-x-circle me-1"></i>${escapeHtml(data.bot_error || "Token non valido")}</span>`;
+        if (statusBadge) {
+          statusBadge.className = "badge rounded-pill px-3 py-1 fw-semibold bg-danger text-white";
+          statusBadge.innerHTML = `<i class="bi bi-exclamation-triangle-fill me-1"></i>Errore Token Bot`;
+        }
+        if (showFeedbackOnOk) {
+          showConnectFeedback("danger", "Verifica Live fallita", escapeHtml(data.bot_error || "Token non valido"));
+        }
+        return;
+      }
+
+      const modeInfo = data.webhook_url
+        ? `Webhook attivo: <code>${escapeHtml(data.webhook_url)}</code>`
+        : (data.polling_active ? `Long Polling attivo (locale)` : `Nessun webhook attivo`);
+      const errHtml = data.webhook_last_error
+        ? `<div class="text-danger mt-1"><i class="bi bi-exclamation-triangle me-1"></i>Ultimo errore Webhook Telegram: ${escapeHtml(data.webhook_last_error)}</div>`
+        : "";
+      const cidWarnHtml = data.chat_id_warning
+        ? `<div class="text-warning-emphasis mt-1"><i class="bi bi-exclamation-circle me-1"></i>${escapeHtml(data.chat_id_warning)}</div>`
+        : "";
+
+      if (liveDiagEl) {
+        liveDiagEl.innerHTML = `<span class="text-success fw-semibold"><i class="bi bi-check-circle me-1"></i>Bot @${escapeHtml(data.bot_username)} online</span> · ${modeInfo}${errHtml}${cidWarnHtml}`;
+      }
+
+      if (statusBadge) {
+        if (!data.webhook_url && !data.polling_active) {
+          statusBadge.className = "badge rounded-pill px-3 py-1 fw-semibold bg-warning text-dark";
+          statusBadge.innerHTML = `<i class="bi bi-exclamation-circle-fill me-1"></i>Bot @${escapeHtml(data.bot_username)} — Premi Salva &amp; Collega per attivare`;
+        } else if (data.chat_id && !data.chat_id_warning) {
+          statusBadge.className = "badge rounded-pill px-3 py-1 fw-semibold bg-success text-white";
+          statusBadge.innerHTML = `<i class="bi bi-check-circle-fill me-1"></i>Collegato @${escapeHtml(data.bot_username)}`;
+        } else {
+          statusBadge.className = "badge rounded-pill px-3 py-1 fw-semibold bg-warning text-dark";
+          statusBadge.innerHTML = `<i class="bi bi-hourglass-split me-1"></i>Bot @${escapeHtml(data.bot_username)} pronto — imposta Chat ID`;
+        }
+      }
+
+      if (data.chat_id_warning) {
+        showConnectFeedback("warning", "Controlla il Chat ID salvato", escapeHtml(data.chat_id_warning), data.start_link, data.bot_username);
+      } else if (data.webhook_last_error) {
+        showConnectFeedback("warning", "Telegram segnala un errore recente sul Webhook", escapeHtml(data.webhook_last_error), data.start_link, data.bot_username);
+      } else if (!data.webhook_url && !data.polling_active) {
+        showConnectFeedback(
+          "warning",
+          `Token Bot valido (@${escapeHtml(data.bot_username)}), ma il collegamento non è ancora attivo`,
+          "Il Webhook / Long Polling non risulta ancora registrato su Telegram: premi <strong>Salva &amp; Collega Bot Telegram</strong> qui sopra per completare l'attivazione.",
+          data.start_link,
+          data.bot_username
+        );
+      } else if (showFeedbackOnOk) {
+        showConnectFeedback(
+          "success",
+          `Bot @${escapeHtml(data.bot_username)} attivo e raggiungibile!`,
+          `${modeInfo}${data.chat_id ? ` · Chat ID: <code>${escapeHtml(data.chat_id)}</code>` : " · Chat ID non ancora impostato (scrivi /start al bot)."}`,
+          data.start_link,
+          data.bot_username
+        );
+      }
+    } catch (e) {
+      if (liveDiagEl) liveDiagEl.innerHTML = `<span class="text-muted">${escapeHtml(e.message)}</span>`;
+    }
   }
 
   async function loadTelegramPreviews() {
@@ -750,22 +907,23 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!boxDom || !boxFat) return;
 
     try {
-      const resp = await fetch("/api/telegram/preview_reports", { credentials: "same-origin" });
-      const data = await resp.json();
+      const { data } = await safeFetchJson("/api/telegram/preview_reports");
       if (data.ok) {
         boxDom.innerHTML = formatTgHtmlForWeb(data.next_day_orders?.text_html || "");
         boxFat.innerHTML = formatTgHtmlForWeb(data.revenue_mtd?.text_html || "");
         if (data.logs) renderTgLogs(data.logs);
       }
     } catch (e) {
-      boxDom.innerHTML = `<div class="text-danger small">Errore caricamento anteprima: ${e.message}</div>`;
-      boxFat.innerHTML = `<div class="text-danger small">Errore caricamento anteprima: ${e.message}</div>`;
+      boxDom.innerHTML = `<div class="text-danger small">Errore caricamento anteprima: ${escapeHtml(e.message)}</div>`;
+      boxFat.innerHTML = `<div class="text-danger small">Errore caricamento anteprima: ${escapeHtml(e.message)}</div>`;
     }
   }
 
   loadTelegramPreviews();
+  checkTelegramStatus(false);
 
   document.getElementById("btn-refresh-tg-preview")?.addEventListener("click", loadTelegramPreviews);
+  document.getElementById("btn-tg-status")?.addEventListener("click", () => checkTelegramStatus(true));
 
   document.getElementById("btn-copy-cron")?.addEventListener("click", () => {
     if (!inpCronUrl) return;
@@ -780,23 +938,82 @@ document.addEventListener("DOMContentLoaded", () => {
     btn.disabled = true;
     btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span>Collegamento a Telegram...`;
     try {
-      const resp = await fetch("/api/telegram/connect", {
+      const { data } = await safeFetchJson("/api/telegram/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(collectTelegramFormPayload())
       });
-      const data = await resp.json();
+      if (data.clean_public_url && inpPublicUrl) {
+        inpPublicUrl.value = data.clean_public_url;
+        if (inpCronUrl && inpCronUrl.value.includes("/api/telegram/cron_daily")) {
+          const idx = inpCronUrl.value.indexOf("/api/telegram/cron_daily");
+          inpCronUrl.value = data.clean_public_url + inpCronUrl.value.slice(idx);
+        }
+      }
+      if (data.chat_id !== undefined && inpChatId && (data.chat_id || data.auto_swapped)) {
+        inpChatId.value = data.chat_id || "";
+      }
+      if (data.auto_swapped && inpToken) {
+        inpToken.value = "";
+        if (data.bot_token_masked) {
+          inpToken.placeholder = `${data.bot_token_masked} (già salvato — incolla solo per cambiarlo)`;
+        }
+      }
+
       if (data.ok) {
+        const modeTxt = data.mode === "polling" ? "Long Polling attivo" : `Webhook HTTPS attivo (${escapeHtml(data.webhook_url || "")})`;
+        const fbNote = data.fallback_reason ? `<br><span class="text-muted">Nota Webhook→Polling: ${escapeHtml(data.fallback_reason)}</span>` : "";
+        const swapNote = data.auto_swapped ? `<br><span class="text-info-emphasis fw-semibold">Nota: Bot Token e Chat ID erano invertiti e sono stati riordinati automaticamente.</span>` : "";
         if (statusBadge) {
           statusBadge.className = "badge rounded-pill px-3 py-1 fw-semibold bg-success text-white";
-          statusBadge.innerHTML = `<i class="bi bi-check-circle-fill me-1"></i>Collegato @${data.username || "bot"}`;
+          statusBadge.innerHTML = `<i class="bi bi-check-circle-fill me-1"></i>Collegato @${escapeHtml(data.username || "bot")}`;
         }
-        showToast(`Bot @${data.username || ""} collegato e webhook attivo!`);
+        if (data.test_warning) {
+          showConnectFeedback(
+            "warning",
+            `Bot @${escapeHtml(data.username)} salvato (${modeTxt}), ma non può ancora scriverti su Telegram:`,
+            `${escapeHtml(data.test_warning)}${fbNote}${swapNote}`,
+            data.start_link,
+            data.username
+          );
+          showToast("Bot collegato — premi AVVIA (/start) su Telegram!", true);
+        } else if (data.test_message_sent) {
+          showConnectFeedback(
+            "success",
+            `Bot @${escapeHtml(data.username)} collegato e test inviato su Telegram!`,
+            `${modeTxt}${fbNote}${swapNote}`,
+            data.start_link,
+            data.username
+          );
+          showToast(`Bot @${data.username || ""} collegato! Controlla Telegram.`);
+        } else {
+          showConnectFeedback(
+            "success",
+            `Bot @${escapeHtml(data.username)} collegato (${modeTxt})!`,
+            `Ora apri il bot su Telegram e premi <strong>AVVIA (/start)</strong> per collegare automaticamente il tuo Chat ID.${fbNote}${swapNote}`,
+            data.start_link,
+            data.username
+          );
+          showToast(`Bot @${data.username || ""} collegato! Scrivi /start al bot.`);
+        }
         loadTelegramPreviews();
+        checkTelegramStatus(false);
       } else {
+        if (statusBadge) {
+          statusBadge.className = "badge rounded-pill px-3 py-1 fw-semibold bg-danger text-white";
+          statusBadge.innerHTML = `<i class="bi bi-exclamation-triangle-fill me-1"></i>Errore Collegamento`;
+        }
+        showConnectFeedback(
+          "danger",
+          "Impossibile completare il collegamento",
+          escapeHtml(data.error || "Errore collegamento Telegram"),
+          data.start_link || "",
+          data.username || ""
+        );
         showToast(data.error || "Errore collegamento Telegram", false);
       }
     } catch (e) {
+      showConnectFeedback("danger", "Errore di connessione", escapeHtml(e.message));
       showToast("Errore di rete: " + e.message, false);
     } finally {
       btn.disabled = false;
@@ -810,19 +1027,33 @@ document.addEventListener("DOMContentLoaded", () => {
     btn.disabled = true;
     btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span>Cerco...`;
     try {
-      const resp = await fetch("/api/telegram/detect_chat_id", {
+      const { data } = await safeFetchJson("/api/telegram/detect_chat_id", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(collectTelegramFormPayload())
       });
-      const data = await resp.json();
       if (data.ok && data.chat_id) {
         if (inpChatId) inpChatId.value = data.chat_id;
+        showConnectFeedback(
+          "success",
+          `Chat ID rilevato e salvato: ${escapeHtml(data.chat_id)}`,
+          "Premi ora <strong>Salva &amp; Collega Bot Telegram</strong> o <strong>Invia Test</strong> per verificare l'invio.",
+          data.start_link || "",
+          data.username || ""
+        );
         showToast(`Chat ID rilevato e salvato: ${data.chat_id}`);
       } else {
+        showConnectFeedback(
+          "warning",
+          "Chat ID non ancora rilevato",
+          escapeHtml(data.error || "Apri il bot su Telegram e premi /start, poi riprova."),
+          data.start_link || "",
+          data.username || ""
+        );
         showToast(data.error || "Nessun Chat ID trovato ancora", false);
       }
     } catch (e) {
+      showConnectFeedback("danger", "Errore rilevamento Chat ID", escapeHtml(e.message));
       showToast("Errore di connessione: " + e.message, false);
     } finally {
       btn.disabled = false;
@@ -834,20 +1065,21 @@ document.addEventListener("DOMContentLoaded", () => {
     const orig = btn ? btn.innerHTML : "";
     if (btn) { btn.disabled = true; btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span>Invio...`; }
     try {
-      await fetch("/api/telegram/config", {
+      const { data } = await safeFetchJson("/api/telegram/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(collectTelegramFormPayload())
       });
-      const resp = await fetch("/api/telegram/test", { method: "POST" });
-      const data = await resp.json();
       if (data.ok) {
+        showConnectFeedback("success", "Messaggio di test inviato!", escapeHtml(data.message || "Controlla il tuo Telegram."));
         showToast(data.message || "Messaggio di test inviato su Telegram!");
         loadTelegramPreviews();
       } else {
+        showConnectFeedback("danger", "Invio test non riuscito", escapeHtml(data.error || "Errore invio test"), data.start_link || "");
         showToast(data.error || "Errore invio test", false);
       }
     } catch (e) {
+      showConnectFeedback("danger", "Errore invio test", escapeHtml(e.message));
       showToast("Errore: " + e.message, false);
     } finally {
       if (btn) { btn.disabled = false; btn.innerHTML = orig; }
@@ -858,20 +1090,21 @@ document.addEventListener("DOMContentLoaded", () => {
     const orig = btn ? btn.innerHTML : "";
     if (btn) { btn.disabled = true; btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span>Invio report...`; }
     try {
-      await fetch("/api/telegram/config", {
+      const { data } = await safeFetchJson("/api/telegram/send_daily_report", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(collectTelegramFormPayload())
       });
-      const resp = await fetch("/api/telegram/send_daily_report", { method: "POST" });
-      const data = await resp.json();
       if (data.ok) {
+        showConnectFeedback("success", "Report giornaliero inviato!", "Ordini di domani + andamento fatturato spediti su Telegram.");
         showToast("Report Ordini Domani + Andamento Fatturato inviato su Telegram!");
         loadTelegramPreviews();
       } else {
+        showConnectFeedback("danger", "Errore invio report", escapeHtml(data.error || "Errore invio report"), data.start_link || "");
         showToast(data.error || "Errore invio report", false);
       }
     } catch (e) {
+      showConnectFeedback("danger", "Errore invio report", escapeHtml(e.message));
       showToast("Errore: " + e.message, false);
     } finally {
       if (btn) { btn.disabled = false; btn.innerHTML = orig; }

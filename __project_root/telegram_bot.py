@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import calendar
 import html
 import io
@@ -10,6 +12,7 @@ import threading
 import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlparse
 
 try:
     from zoneinfo import ZoneInfo
@@ -35,6 +38,11 @@ _BASE_DIR = None
 
 _SCHEDULER_STARTED = False
 _SCHEDULER_LOCK = threading.Lock()
+
+_POLLING_LOCK = threading.Lock()
+_POLLING_STOP_EVENT: threading.Event | None = None
+_POLLING_THREAD: threading.Thread | None = None
+_POLLING_STATE = {"running": False, "last_error": "", "last_poll_at": ""}
 
 GIORNI_DA_PYTHON_DOW = {
     0: "Lunedì",
@@ -170,19 +178,167 @@ def _ensure_telegram_tables():
 
 
 def _upsert_setting(cur, key: str, value: str):
-    cur.execute("SELECT chiave FROM ai_agent_settings WHERE chiave = %s", (key,))
-    if cur.fetchone():
-        cur.execute("UPDATE ai_agent_settings SET valore = %s WHERE chiave = %s", (str(value), key))
-    else:
-        cur.execute("INSERT INTO ai_agent_settings (chiave, valore) VALUES (%s, %s)", (key, str(value)))
+    cur.execute(
+        "INSERT INTO ai_agent_settings (chiave, valore) VALUES (%s, %s) "
+        "ON CONFLICT (chiave) DO UPDATE SET valore = EXCLUDED.valore",
+        (key, str(value)),
+    )
+
+
+def _sanitize_bot_token(raw: str) -> str:
+    """Pulisce il token da spazi, virgolette, prefissi 'bot'/'Bearer' o URL api.telegram.org."""
+    s = str(raw or "").strip().strip('"').strip("'").strip()
+    if not s:
+        return ""
+    m = re.search(r"(?:^|[\s/]|bot)(\d{5,16}:[A-Za-z0-9_-]{20,})", s, flags=re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+    s = re.sub(r"^(?:bearer\s+|bot(?=\d+:))", "", s, flags=re.IGNORECASE).strip()
+    return s
+
+
+def _is_local_host(hostname: str) -> bool:
+    h = (hostname or "").strip().lower().strip("[]")
+    if not h:
+        return True
+    if h in ("localhost", "127.0.0.1", "0.0.0.0", "::1") or h.endswith(".local"):
+        return True
+    if h.startswith("127.") or h.startswith("10.") or h.startswith("192.168."):
+        return True
+    m172 = re.match(r"^172\.(\d+)\.", h)
+    if m172 and 16 <= int(m172.group(1)) <= 31:
+        return True
+    return False
+
+
+def _normalize_public_url(raw_url: str, flask_request=None) -> tuple[str, bool]:
+    """
+    Normalizza l'URL pubblico del gestionale (solo origin scheme://host[:port]).
+    Auto-promuove http:// -> https:// su domini pubblici (es. Render dietro reverse proxy)
+    e identifica host locali (localhost / 127.0.0.1) per attivare Long Polling automatico.
+    """
+    candidate = str(raw_url or "").strip()
+    if not candidate and flask_request is not None:
+        proto = (flask_request.headers.get("X-Forwarded-Proto") or flask_request.scheme or "http").split(",")[0].strip().lower()
+        host = (flask_request.headers.get("X-Forwarded-Host") or flask_request.host or "").split(",")[0].strip()
+        if host:
+            candidate = f"{proto}://{host}"
+        elif getattr(flask_request, "host_url", None):
+            candidate = flask_request.host_url.strip()
+    if not candidate:
+        candidate = (os.getenv("RENDER_EXTERNAL_URL") or os.getenv("PUBLIC_BASE_URL") or "").strip()
+    if not candidate:
+        return "", True
+
+    if "://" not in candidate:
+        first_host = candidate.split("/")[0].split(":")[0]
+        candidate = ("http://" if _is_local_host(first_host) else "https://") + candidate
+
+    parsed = urlparse(candidate)
+    scheme = (parsed.scheme or "https").lower()
+    netloc = (parsed.netloc or "").strip()
+    hostname = (parsed.hostname or "").strip()
+    if not netloc:
+        return "", True
+
+    is_local = _is_local_host(hostname)
+    if not is_local and scheme == "http":
+        scheme = "https"
+
+    return f"{scheme}://{netloc}".rstrip("/"), is_local
+
+
+_BOT_TOKEN_RE = re.compile(r"^\d{5,16}:[A-Za-z0-9_-]{20,}$")
+_NUMERIC_ID_RE = re.compile(r"^-?\d{5,20}$")
+
+
+def _maybe_unswap_token_and_chat(raw_token: str, raw_chat_id: str) -> tuple[str, str, bool]:
+    """Rileva automaticamente se Bot Token (id:secret) e Chat ID (solo cifre) sono stati invertiti."""
+    t = _sanitize_bot_token(raw_token)
+    c = str(raw_chat_id or "").strip()
+    c_tok = _sanitize_bot_token(c)
+    if t and _NUMERIC_ID_RE.match(t) and c_tok and _BOT_TOKEN_RE.match(c_tok):
+        return c_tok, t, True
+    return t, c, False
+
+
+def _validate_and_clean_chat_ids(raw: str, bot_id=None) -> tuple[str, str | None]:
+    raw_s = str(raw or "").strip()
+    if not raw_s:
+        return "", None
+    tokens = [t.strip() for t in re.split(r"[,;\s]+", raw_s) if t.strip()]
+    cleaned = []
+    for t in tokens:
+        t_tok = _sanitize_bot_token(t)
+        if _BOT_TOKEN_RE.match(t_tok) or (":" in t and any(ch.isalpha() for ch in t)):
+            return raw_s, (
+                "Hai incollato un Bot Token (contiene ':') nel campo del Chat ID! "
+                "Spostalo nel campo sopra 'Bot Token (da @BotFather)': qui va inserito solo il tuo Chat ID numerico (es. 123456789) o usa 'Rileva Automaticamente'."
+            )
+        if t.startswith("@") or "t.me/" in t.lower():
+            return raw_s, (
+                "Hai inserito un @username o link t.me invece del Chat ID numerico: Telegram non accetta @username per inviare messaggi. "
+                "Apri il tuo bot su Telegram, premi AVVIA (/start) o scrivi /id, poi usa il numero (es. 123456789) oppure clicca 'Rileva Automaticamente'."
+            )
+        if t.startswith("+") and len(t) >= 8 and t[1:].isdigit():
+            return raw_s, (
+                "Hai inserito un numero di telefono invece del Telegram Chat ID. Il Chat ID è un codice numerico Telegram (es. 123456789): "
+                "apri il bot su Telegram, premi /start (o /id) oppure clicca 'Rileva Automaticamente'."
+            )
+        if not _NUMERIC_ID_RE.match(t):
+            return raw_s, (
+                f"Chat ID '{t}' non valido: deve essere un codice numerico (es. 123456789, oppure -100... per un gruppo). "
+                "Scrivi /id al bot su Telegram o clicca 'Rileva Automaticamente'."
+            )
+        if bot_id is not None and str(t) == str(bot_id):
+            return raw_s, (
+                f"'{t}' è l'ID del Bot stesso (la prima parte del Token), non il tuo Chat ID personale! "
+                "Apri il bot su Telegram dal tuo account e scrivi /start o /id, oppure clicca 'Rileva Automaticamente'."
+            )
+        cleaned.append(t)
+    return ", ".join(cleaned), None
+
+
+def _translate_telegram_error(desc: str, bot_username: str = "") -> str:
+    d = str(desc or "").strip()
+    dl = d.lower()
+    at_bot = f"@{bot_username.lstrip('@')}" if bot_username else "il tuo bot"
+    if "unauthorized" in dl or " 401" in dl or ("not found" in dl and "chat" not in dl):
+        return (
+            f"Token Bot non valido o revocato ({d}). Verifica di aver copiato l'intero Token da @BotFather (es. 1234567890:AAF...)."
+        )
+    if "bots can't send messages to bots" in dl:
+        return (
+            "Hai inserito l'ID di un Bot invece del tuo Chat ID personale! Apri il bot dal tuo profilo Telegram, premi /start o scrivi /id."
+        )
+    if (
+        "bot can't initiate conversation" in dl
+        or "chat not found" in dl
+        or "user not found" in dl
+        or "peer_id_invalid" in dl
+    ):
+        return (
+            f"Telegram non consente ancora l'invio perché non hai avviato {at_bot} (oppure il Chat ID è errato). "
+            f"Apri {at_bot} su Telegram, premi AVVIA (/start) o scrivi /id, poi riprova! (Dettaglio: {d})"
+        )
+    if "bot was blocked" in dl:
+        return f"Hai bloccato {at_bot} su Telegram: sbloccalo nella chat Telegram e premi /start."
+    if "https url must be provided" in dl or "bad webhook" in dl:
+        return (
+            f"Telegram accetta Webhook solo su URL HTTPS pubblici ({d}). Inserisci l'indirizzo https:// del sito oppure usa la modalità Long Polling."
+        )
+    if any(k in dl for k in ("connectionerror", "timed out", "max retries", "name resolution", "ssl")):
+        return f"Impossibile raggiungere api.telegram.org dal server ({d})."
+    return d or "Errore comunicazione con Telegram."
 
 
 def get_telegram_config() -> dict:
     cfg = {
-        "bot_token": (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip(),
+        "bot_token": _sanitize_bot_token(os.getenv("TELEGRAM_BOT_TOKEN") or ""),
         "chat_id": (os.getenv("TELEGRAM_CHAT_ID") or "").strip(),
         "public_url": (os.getenv("PUBLIC_BASE_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").strip(),
         "webhook_secret": (os.getenv("TELEGRAM_WEBHOOK_SECRET") or "").strip(),
+        "connection_mode": (os.getenv("TELEGRAM_CONNECTION_MODE") or "auto").strip().lower(),
         "daily_enabled": "1",
         "daily_time": "18:30",
         "daily_include_orders": "1",
@@ -202,6 +358,7 @@ def get_telegram_config() -> dict:
             "telegram_chat_id": "chat_id",
             "telegram_public_url": "public_url",
             "telegram_webhook_secret": "webhook_secret",
+            "telegram_connection_mode": "connection_mode",
             "telegram_daily_enabled": "daily_enabled",
             "telegram_daily_time": "daily_time",
             "telegram_daily_include_orders": "daily_include_orders",
@@ -216,18 +373,35 @@ def get_telegram_config() -> dict:
                 k = row["chiave"]
                 v = (row["valore"] or "").strip()
                 mapped = key_map.get(k)
-                if mapped and v != "":
+                if not mapped:
+                    continue
+                if k == "telegram_bot_token" and v:
+                    cfg[mapped] = _sanitize_bot_token(v)
+                elif v != "":
                     cfg[mapped] = v
-                elif k in ("telegram_daily_enabled", "telegram_daily_include_orders", "telegram_daily_include_revenue") and row["valore"] is not None:
+                elif k in ("telegram_daily_enabled", "telegram_daily_include_orders", "telegram_daily_include_revenue", "telegram_chat_id") and row["valore"] is not None:
                     cfg[mapped] = str(row["valore"]).strip()
 
             if not cfg["webhook_secret"]:
                 cfg["webhook_secret"] = secrets.token_hex(18)
                 _upsert_setting(cur, "telegram_webhook_secret", cfg["webhook_secret"])
                 conn.commit()
+
+            fixed_tok, fixed_cid, was_swapped = _maybe_unswap_token_and_chat(
+                cfg.get("bot_token") or "",
+                cfg.get("chat_id") or "",
+            )
+            if was_swapped:
+                cfg["bot_token"] = fixed_tok
+                cfg["chat_id"] = fixed_cid
+                _upsert_setting(cur, "telegram_bot_token", fixed_tok)
+                _upsert_setting(cur, "telegram_chat_id", fixed_cid)
+                conn.commit()
     except Exception as e:
         print(f"[Telegram] Warning loading config: {e}")
 
+    if cfg.get("connection_mode") not in ("auto", "webhook", "polling"):
+        cfg["connection_mode"] = "auto"
     return cfg
 
 
@@ -239,6 +413,7 @@ def save_telegram_config(updates: dict) -> dict:
         "chat_id": "telegram_chat_id",
         "public_url": "telegram_public_url",
         "webhook_secret": "telegram_webhook_secret",
+        "connection_mode": "telegram_connection_mode",
         "daily_enabled": "telegram_daily_enabled",
         "daily_time": "telegram_daily_time",
         "daily_include_orders": "telegram_daily_include_orders",
@@ -246,28 +421,41 @@ def save_telegram_config(updates: dict) -> dict:
         "last_daily_sent_date": "telegram_last_daily_sent_date",
         "bot_username": "telegram_bot_username",
     }
+    sanitized_new_token = ""
     with _GET_DB() as conn:
         cur = conn.cursor()
         for k, db_key in field_to_db.items():
             if k not in updates:
                 continue
             val = updates[k]
-            if k == "bot_token" and isinstance(val, str) and ("..." in val or not val.strip()):
-                # Non sovrascrivere un token esistente con placeholder mascherato o vuoto accidentale
-                if val.strip() == "" and updates.get("clear_token"):
-                    val = ""
-                elif "..." in val:
+            if k == "bot_token":
+                if isinstance(val, str):
+                    if "..." in val:
+                        continue
+                    cleaned_t = _sanitize_bot_token(val)
+                    if not cleaned_t:
+                        if updates.get("clear_token"):
+                            val = ""
+                        else:
+                            continue
+                    else:
+                        val = cleaned_t
+                        sanitized_new_token = cleaned_t
+                elif not val:
                     continue
-                elif val.strip() == "":
-                    continue
-            if k in ("daily_enabled", "daily_include_orders", "daily_include_revenue"):
+            elif k in ("daily_enabled", "daily_include_orders", "daily_include_revenue"):
                 val = "1" if str(val).lower() in ("1", "true", "yes", "on") else "0"
+            elif k == "connection_mode":
+                val = str(val or "auto").strip().lower()
+                if val not in ("auto", "webhook", "polling"):
+                    val = "auto"
             elif val is None:
                 val = ""
             else:
                 val = str(val).strip()
             if k == "public_url" and val:
-                val = val.rstrip("/")
+                clean_u, _ = _normalize_public_url(val)
+                val = clean_u or val.rstrip("/")
             if k == "daily_time" and val:
                 m_t = re.match(r"^(\d{1,2}):(\d{2})$", val)
                 if m_t:
@@ -276,8 +464,8 @@ def save_telegram_config(updates: dict) -> dict:
                     val = cur_cfg.get("daily_time", "18:30")
             _upsert_setting(cur, db_key, val)
         conn.commit()
-    if updates.get("bot_token") and "..." not in str(updates["bot_token"]) and str(updates["bot_token"]).strip():
-        os.environ["TELEGRAM_BOT_TOKEN"] = str(updates["bot_token"]).strip()
+    if sanitized_new_token:
+        os.environ["TELEGRAM_BOT_TOKEN"] = sanitized_new_token
     return get_telegram_config()
 
 
@@ -337,7 +525,7 @@ def get_recent_tg_logs(limit: int = 20) -> list:
 # CLIENT TELEGRAM API
 # ==============================================================================
 def tg_api_call(token: str, method: str, payload: dict = None, timeout: int = 12) -> dict:
-    tok = (token or "").strip()
+    tok = _sanitize_bot_token(token)
     if not tok:
         return {"ok": False, "description": "Token bot Telegram mancante."}
     url = f"https://api.telegram.org/bot{tok}/{method}"
@@ -374,7 +562,7 @@ def _chunk_telegram_text(text: str, max_len: int = 3900) -> list[str]:
 
 
 def tg_send_message(token: str, chat_id, text: str, reply_markup: dict = None, parse_mode: str = "HTML") -> dict:
-    tok = (token or "").strip()
+    tok = _sanitize_bot_token(token)
     if not tok or not chat_id:
         return {"ok": False, "description": "Token o chat_id mancante."}
     chunks = _chunk_telegram_text(text, max_len=3900)
@@ -412,13 +600,14 @@ def tg_answer_callback(token: str, callback_id: str, text: str = ""):
 
 
 def tg_download_document(token: str, file_id: str, filename: str = "") -> str | None:
-    if not token or not file_id:
+    tok = _sanitize_bot_token(token)
+    if not tok or not file_id:
         return None
-    meta = tg_api_call(token, "getFile", {"file_id": file_id}, timeout=12)
+    meta = tg_api_call(tok, "getFile", {"file_id": file_id}, timeout=12)
     f_path = (meta.get("result") or {}).get("file_path")
     if not f_path:
         return None
-    dl_url = f"https://api.telegram.org/file/bot{token}/{f_path}"
+    dl_url = f"https://api.telegram.org/file/bot{tok}/{f_path}"
     r = requests.get(dl_url, timeout=20)
     r.raise_for_status()
     ext = os.path.splitext(filename or f_path)[1].lower() or ".pdf"
@@ -429,39 +618,200 @@ def tg_download_document(token: str, file_id: str, filename: str = "") -> str | 
     return tmp_path
 
 
-def tg_setup_webhook_and_commands(token: str, public_url: str, secret_token: str = "") -> dict:
-    me_res = tg_api_call(token, "getMe", {})
+def _stop_polling_thread():
+    global _POLLING_THREAD, _POLLING_STOP_EVENT
+    with _POLLING_LOCK:
+        if _POLLING_STOP_EVENT is not None:
+            _POLLING_STOP_EVENT.set()
+        _POLLING_STATE["running"] = False
+        _POLLING_THREAD = None
+        _POLLING_STOP_EVENT = None
+
+
+def _polling_loop(stop_event: threading.Event):
+    offset = 0
+    _POLLING_STATE["running"] = True
+    _POLLING_STATE["last_error"] = ""
+    while not stop_event.is_set():
+        try:
+            cfg = get_telegram_config()
+            token = _sanitize_bot_token(cfg.get("bot_token") or "")
+            if not token:
+                stop_event.wait(4)
+                continue
+
+            mode_cfg = (cfg.get("connection_mode") or "auto").lower()
+            clean_url, is_local = _normalize_public_url(cfg.get("public_url") or "")
+            if mode_cfg == "webhook" and clean_url.startswith("https://") and not is_local:
+                break
+
+            res = tg_api_call(
+                token,
+                "getUpdates",
+                {
+                    "offset": offset,
+                    "timeout": 20,
+                    "allowed_updates": ["message", "edited_message", "callback_query"],
+                },
+                timeout=26,
+            )
+            _POLLING_STATE["last_poll_at"] = _rome_now().strftime("%Y-%m-%d %H:%M:%S")
+            if not res.get("ok"):
+                desc = str(res.get("description") or "")
+                _POLLING_STATE["last_error"] = desc
+                if "conflict" in desc.lower():
+                    stop_event.wait(8)
+                else:
+                    stop_event.wait(4)
+                continue
+
+            _POLLING_STATE["last_error"] = ""
+            for upd in res.get("result") or []:
+                uid = upd.get("update_id")
+                if uid is not None:
+                    offset = max(offset, int(uid) + 1)
+                try:
+                    if _APP is not None:
+                        with _APP.app_context():
+                            handle_telegram_update(upd, cfg=cfg)
+                    else:
+                        handle_telegram_update(upd, cfg=cfg)
+                except Exception as ue:
+                    print(f"[Telegram Polling] update error: {ue}")
+        except Exception as e:
+            _POLLING_STATE["last_error"] = str(e)
+            stop_event.wait(5)
+
+    _POLLING_STATE["running"] = False
+
+
+def _start_polling_thread() -> bool:
+    global _POLLING_THREAD, _POLLING_STOP_EVENT
+    if os.getenv("PYTEST_CURRENT_TEST") or os.getenv("DISABLE_TELEGRAM_POLLING") == "1":
+        _POLLING_STATE["running"] = False
+        return False
+    with _POLLING_LOCK:
+        if _POLLING_THREAD is not None and _POLLING_THREAD.is_alive():
+            return True
+        stop_ev = threading.Event()
+        _POLLING_STOP_EVENT = stop_ev
+        t = threading.Thread(target=_polling_loop, args=(stop_ev,), daemon=True, name="TelegramLongPolling")
+        _POLLING_THREAD = t
+        t.start()
+        return True
+
+
+def tg_setup_webhook_and_commands(
+    token: str,
+    public_url: str,
+    secret_token: str = "",
+    connection_mode: str = "auto",
+    flask_request=None,
+) -> dict:
+    clean_token = _sanitize_bot_token(token)
+    if not clean_token:
+        return {"ok": False, "error": "Inserisci un Bot Token valido ottenuto da @BotFather."}
+    if _NUMERIC_ID_RE.match(clean_token) or ":" not in clean_token:
+        return {
+            "ok": False,
+            "error": (
+                "Il valore nel campo Bot Token non ha il formato di @BotFather (mancano i due punti ':', es. 1234567890:AAF...). "
+                "Controlla di non aver incollato il tuo Chat ID numerico al posto del Token."
+            ),
+        }
+
+    me_res = tg_api_call(clean_token, "getMe", {})
     if not me_res.get("ok"):
-        return {"ok": False, "error": f"Token non valido o errore Telegram: {me_res.get('description', 'Errore')}"}
+        return {
+            "ok": False,
+            "error": _translate_telegram_error(me_res.get("description") or "Errore getMe"),
+        }
 
     bot_info = me_res.get("result") or {}
     username = bot_info.get("username", "")
+    bot_id = bot_info.get("id")
+    bot_name = bot_info.get("first_name", "Horeca Bot")
+    start_link = f"https://t.me/{username}?start=connect" if username else ""
 
-    webhook_res = None
-    if public_url:
-        hook_url = f"{public_url.rstrip('/')}/telegram/webhook"
+    clean_url, is_local = _normalize_public_url(public_url, flask_request=flask_request)
+    req_mode = str(connection_mode or "auto").strip().lower()
+    if req_mode not in ("auto", "webhook", "polling"):
+        req_mode = "auto"
+
+    if req_mode == "polling":
+        chosen_mode = "polling"
+    elif req_mode == "webhook":
+        if not clean_url or not clean_url.startswith("https://") or is_local:
+            return {
+                "ok": False,
+                "username": username,
+                "bot_id": bot_id,
+                "start_link": start_link,
+                "clean_public_url": clean_url,
+                "error": (
+                    "La modalità Webhook richiede un URL HTTPS pubblico (es. https://tuosito.onrender.com). "
+                    f"L'indirizzo rilevato ({clean_url or 'vuoto'}) è locale o non HTTPS: usa 'Automatico' oppure 'Long Polling'."
+                ),
+            }
+        chosen_mode = "webhook"
+    else:
+        chosen_mode = "polling" if (is_local or not clean_url.startswith("https://")) else "webhook"
+
+    fallback_reason = ""
+    webhook_ok = False
+    webhook_url = ""
+    webhook_info = {}
+
+    if chosen_mode == "webhook":
+        _stop_polling_thread()
+        webhook_url = f"{clean_url}/telegram/webhook"
         hook_payload = {
-            "url": hook_url,
+            "url": webhook_url,
             "allowed_updates": ["message", "edited_message", "callback_query"],
         }
         if secret_token:
             hook_payload["secret_token"] = secret_token
-        webhook_res = tg_api_call(token, "setWebhook", hook_payload)
+        webhook_res = tg_api_call(clean_token, "setWebhook", hook_payload)
         if not webhook_res.get("ok"):
-            return {
-                "ok": False,
-                "username": username,
-                "error": f"Bot trovato (@{username}), ma setWebhook fallito: {webhook_res.get('description')}",
-            }
+            err_desc = webhook_res.get("description") or "Errore setWebhook"
+            if req_mode == "auto":
+                fallback_reason = _translate_telegram_error(err_desc, username)
+                chosen_mode = "polling"
+                webhook_url = ""
+            else:
+                return {
+                    "ok": False,
+                    "username": username,
+                    "bot_id": bot_id,
+                    "start_link": start_link,
+                    "clean_public_url": clean_url,
+                    "error": f"Bot trovato (@{username}), ma setWebhook su {webhook_url} fallito: {_translate_telegram_error(err_desc, username)}",
+                }
+        else:
+            webhook_ok = True
+            info_res = tg_api_call(clean_token, "getWebhookInfo", {})
+            if info_res.get("ok"):
+                webhook_info = info_res.get("result") or {}
 
-    cmd_res = tg_api_call(token, "setMyCommands", {"commands": TELEGRAM_COMMANDS})
+    if chosen_mode == "polling":
+        tg_api_call(clean_token, "deleteWebhook", {"drop_pending_updates": False})
+        _start_polling_thread()
+
+    cmd_res = tg_api_call(clean_token, "setMyCommands", {"commands": TELEGRAM_COMMANDS})
     return {
         "ok": True,
+        "mode": chosen_mode,
         "username": username,
-        "bot_name": bot_info.get("first_name", "Horeca Bot"),
-        "webhook_url": f"{public_url.rstrip('/')}/telegram/webhook" if public_url else "",
-        "webhook_ok": bool(webhook_res and webhook_res.get("ok")),
+        "bot_id": bot_id,
+        "bot_name": bot_name,
+        "start_link": start_link,
+        "clean_public_url": clean_url,
+        "webhook_url": webhook_url,
+        "webhook_ok": webhook_ok,
+        "webhook_info": webhook_info,
+        "polling_active": chosen_mode == "polling",
         "commands_ok": bool(cmd_res.get("ok")),
+        "fallback_reason": fallback_reason,
     }
 
 
@@ -1683,11 +2033,13 @@ def handle_telegram_update(update: dict, cfg: dict = None) -> dict:
 
     # /id risponde sempre anche prima dell'autorizzazione
     if low.startswith("/id"):
+        _log_tg_event(chat_id, "in", "/id")
         tg_send_message(token, chat_id, f"🆔 Il tuo Telegram Chat ID è:\n<code>{chat_id}</code>\n\nCopialo nella pagina <b>Bot Telegram</b> del gestionale.")
         return {"ok": True, "chat_id": chat_id}
 
     # Auto-collegamento sicuro al primo /start se nessun admin chat_id è ancora salvato
     if not allowed_ids and low.startswith("/start"):
+        _log_tg_event(chat_id, "in", "/start (auto-link)")
         cfg = save_telegram_config({"chat_id": str(chat_id)})
         allowed_ids = _authorized_chat_ids(cfg)
         tg_send_message(
@@ -1701,8 +2053,15 @@ def handle_telegram_update(update: dict, cfg: dict = None) -> dict:
         return {"ok": True, "auto_linked": True, "chat_id": chat_id}
 
     if allowed_ids and str(chat_id) not in allowed_ids:
-        tg_send_message(token, chat_id, "🔒 Bot privato riservato all'amministratore. Usa /id per vedere il tuo Chat ID e abilitarlo dal sito.")
-        return {"ok": False, "error": "unauthorized"}
+        _log_tg_event(chat_id, "in", f"[non autorizzato] {text[:100]}")
+        tg_send_message(
+            token,
+            chat_id,
+            f"🔒 Bot privato riservato all'amministratore.\n"
+            f"🆔 Il tuo Chat ID è: <code>{chat_id}</code>\n\n"
+            f"Copialo nella pagina <b>Bot Telegram</b> sul sito se vuoi abilitarlo.",
+        )
+        return {"ok": False, "error": "unauthorized", "chat_id": chat_id}
 
     _log_tg_event(chat_id, "in", f"{'[Doc: ' + str(doc.get('file_name') or '') + '] ' if doc else ''}{text[:140]}")
 
@@ -2126,19 +2485,64 @@ def telegram_webhook_route():
         return jsonify({"ok": False, "error": str(e)}), 200  # 200 evita retry infiniti da Telegram
 
 
+def _prepare_and_validate_payload(
+    data: dict,
+    cur_cfg: dict,
+    bot_id=None,
+    defer_chat_validation: bool = False,
+) -> tuple[dict, bool, str | None]:
+    """Prepara aggiornamenti config sanitizzati, gestendo eventuale inversione Token <-> Chat ID."""
+    updates = dict(data or {})
+    raw_tok = updates.get("bot_token")
+    has_new_tok = bool(raw_tok and "..." not in str(raw_tok) and str(raw_tok).strip())
+    cand_tok = _sanitize_bot_token(raw_tok) if has_new_tok else _sanitize_bot_token(cur_cfg.get("bot_token") or "")
+    cand_cid = updates.get("chat_id") if "chat_id" in updates else cur_cfg.get("chat_id", "")
+
+    fixed_tok, fixed_cid, auto_swapped = _maybe_unswap_token_and_chat(cand_tok, cand_cid)
+    if auto_swapped:
+        updates["bot_token"] = fixed_tok
+        updates["chat_id"] = fixed_cid
+    elif has_new_tok:
+        updates["bot_token"] = fixed_tok
+
+    if not auto_swapped and cand_cid and _BOT_TOKEN_RE.match(_sanitize_bot_token(cand_cid)):
+        return updates, auto_swapped, (
+            "Hai incollato il Bot Token (contiene ':') nel campo del Chat ID! "
+            "Spostalo nel campo sopra 'Bot Token (da @BotFather)': qui va inserito solo il tuo Chat ID numerico (es. 123456789) o usa 'Rileva Automaticamente'."
+        )
+
+    if fixed_tok and (_NUMERIC_ID_RE.match(fixed_tok) or ":" not in fixed_tok):
+        return updates, auto_swapped, (
+            "Hai inserito un numero o testo senza ':' (probabilmente il Chat ID) al posto del Bot Token! "
+            "Il Bot Token di @BotFather contiene sempre ':' (es. 1234567890:AAF...)."
+        )
+
+    if not defer_chat_validation and ("chat_id" in updates or auto_swapped):
+        bot_id_guess = bot_id or (fixed_tok.split(":")[0] if ":" in fixed_tok and fixed_tok.split(":")[0].isdigit() else None)
+        cleaned_cid, cid_err = _validate_and_clean_chat_ids(fixed_cid, bot_id=bot_id_guess)
+        if cid_err:
+            return updates, auto_swapped, cid_err
+        updates["chat_id"] = cleaned_cid
+    return updates, auto_swapped, None
+
+
 @telegram_bp.route("/api/telegram/config", methods=["GET", "POST"])
 def api_telegram_config():
     if not session.get("logged_in"):
         return jsonify({"ok": False, "error": "Non autorizzato"}), 401
 
     if request.method == "POST":
-        data = request.get_json(silent=True) or {}
-        saved = save_telegram_config(data)
+        data = dict(request.get_json(silent=True) or {})
+        cur_cfg = get_telegram_config()
+        updates, auto_swapped, val_err = _prepare_and_validate_payload(data, cur_cfg)
+        if val_err:
+            return jsonify({"ok": False, "error": val_err}), 400
+        saved = save_telegram_config(updates)
         out = dict(saved)
         out["has_token"] = bool(saved.get("bot_token"))
         out["bot_token_masked"] = _mask_token(saved.get("bot_token"))
         out.pop("bot_token", None)
-        return jsonify({"ok": True, "config": out})
+        return jsonify({"ok": True, "config": out, "auto_swapped": auto_swapped})
 
     cfg = get_telegram_config()
     out = dict(cfg)
@@ -2148,23 +2552,158 @@ def api_telegram_config():
     return jsonify({"ok": True, "config": out, "logs": get_recent_tg_logs(20)})
 
 
+@telegram_bp.route("/api/telegram/status", methods=["GET"])
+def api_telegram_status():
+    if not session.get("logged_in"):
+        return jsonify({"ok": False, "error": "Non autorizzato"}), 401
+
+    cfg = get_telegram_config()
+    token = _sanitize_bot_token(cfg.get("bot_token") or "")
+    clean_url, is_local = _normalize_public_url(cfg.get("public_url") or "", flask_request=request)
+    status = {
+        "ok": True,
+        "has_token": bool(token),
+        "bot_ok": False,
+        "bot_username": cfg.get("bot_username") or "",
+        "bot_id": None,
+        "bot_error": "",
+        "chat_id": cfg.get("chat_id") or "",
+        "chat_id_warning": "",
+        "public_url": clean_url,
+        "is_local_url": is_local,
+        "connection_mode": cfg.get("connection_mode", "auto"),
+        "polling_active": bool(_POLLING_STATE.get("running")),
+        "polling_error": _POLLING_STATE.get("last_error") or "",
+        "webhook_url": "",
+        "webhook_last_error": "",
+        "pending_update_count": 0,
+        "start_link": f"https://t.me/{cfg['bot_username']}?start=connect" if cfg.get("bot_username") else "",
+    }
+    if not token:
+        return jsonify(status)
+
+    me = tg_api_call(token, "getMe", {})
+    if me.get("ok"):
+        r = me.get("result") or {}
+        status["bot_ok"] = True
+        status["bot_username"] = r.get("username") or status["bot_username"]
+        status["bot_id"] = r.get("id")
+        if status["bot_username"]:
+            status["start_link"] = f"https://t.me/{status['bot_username']}?start=connect"
+            if status["bot_username"] != (cfg.get("bot_username") or ""):
+                save_telegram_config({"bot_username": status["bot_username"]})
+    else:
+        status["bot_error"] = _translate_telegram_error(me.get("description") or "Errore getMe")
+        return jsonify(status)
+
+    if status["chat_id"]:
+        _, cid_warn = _validate_and_clean_chat_ids(status["chat_id"], bot_id=status["bot_id"])
+        if cid_warn:
+            status["chat_id_warning"] = cid_warn
+
+    wh = tg_api_call(token, "getWebhookInfo", {})
+    if wh.get("ok"):
+        wr = wh.get("result") or {}
+        status["webhook_url"] = wr.get("url") or ""
+        status["webhook_last_error"] = wr.get("last_error_message") or ""
+        status["pending_update_count"] = int(wr.get("pending_update_count") or 0)
+
+    return jsonify(status)
+
+
 @telegram_bp.route("/api/telegram/connect", methods=["POST"])
 def api_telegram_connect():
     if not session.get("logged_in"):
         return jsonify({"ok": False, "error": "Non autorizzato"}), 401
 
-    data = request.get_json(silent=True) or {}
-    if not data.get("public_url") and request.host_url:
-        data["public_url"] = request.host_url.rstrip("/")
-    cfg = save_telegram_config(data)
-    if not cfg.get("bot_token"):
-        return jsonify({"ok": False, "error": "Inserisci prima il Bot Token ottenuto da @BotFather."}), 400
+    data = dict(request.get_json(silent=True) or {})
+    cur_cfg = get_telegram_config()
+    updates, auto_swapped, val_err = _prepare_and_validate_payload(data, cur_cfg, defer_chat_validation=True)
+    if val_err:
+        return jsonify({"ok": False, "error": val_err}), 400
 
-    res = tg_setup_webhook_and_commands(cfg["bot_token"], cfg.get("public_url", ""), cfg.get("webhook_secret", ""))
-    if res.get("ok"):
-        save_telegram_config({"bot_username": res.get("username", "")})
-        return jsonify({"ok": True, **res})
-    return jsonify({"ok": False, **res}), 400
+    clean_tok = _sanitize_bot_token(updates.get("bot_token") or cur_cfg.get("bot_token") or "")
+    if not clean_tok:
+        return jsonify({"ok": False, "error": "Inserisci prima il Bot Token ottenuto da @BotFather (es. 1234567890:AAF...)."}), 400
+
+    raw_public_url = (updates.get("public_url") or "").strip()
+    if raw_public_url:
+        clean_url, _ = _normalize_public_url(raw_public_url, flask_request=request)
+    else:
+        clean_url, req_is_local = _normalize_public_url("", flask_request=request)
+        if (not clean_url or req_is_local) and cur_cfg.get("public_url"):
+            saved_clean, saved_local = _normalize_public_url(cur_cfg.get("public_url"), flask_request=request)
+            if saved_clean and not saved_local:
+                clean_url = saved_clean
+    connection_mode = str(updates.get("connection_mode") or cur_cfg.get("connection_mode") or "auto").strip().lower()
+    if connection_mode not in ("auto", "webhook", "polling"):
+        connection_mode = "auto"
+
+    base_updates = {
+        "bot_token": clean_tok,
+        "public_url": clean_url,
+        "connection_mode": connection_mode,
+    }
+    for pref_k in ("daily_enabled", "daily_time", "daily_include_orders", "daily_include_revenue"):
+        if pref_k in updates:
+            base_updates[pref_k] = updates[pref_k]
+    cfg = save_telegram_config(base_updates)
+
+    res = tg_setup_webhook_and_commands(
+        cfg["bot_token"],
+        clean_url,
+        cfg.get("webhook_secret", ""),
+        connection_mode=connection_mode,
+        flask_request=request,
+    )
+    if not res.get("ok"):
+        return jsonify({**res, "ok": False}), 400
+
+    raw_cid = updates.get("chat_id") if ("chat_id" in updates or auto_swapped) else cur_cfg.get("chat_id", "")
+    cleaned_cid, cid_err = _validate_and_clean_chat_ids(raw_cid, bot_id=res.get("bot_id"))
+    if cid_err:
+        save_telegram_config({
+            "bot_username": res.get("username", ""),
+            "public_url": res.get("clean_public_url", clean_url),
+        })
+        return jsonify({**res, "ok": False, "error": cid_err}), 400
+
+    cfg = save_telegram_config({
+        "bot_username": res.get("username", ""),
+        "public_url": res.get("clean_public_url", clean_url),
+        "chat_id": cleaned_cid,
+        "connection_mode": connection_mode,
+    })
+
+    test_message_sent = False
+    test_warning = ""
+    chat_ids = _authorized_chat_ids(cfg)
+    if chat_ids:
+        mode_lbl = "Webhook HTTPS" if res.get("mode") == "webhook" else "Long Polling"
+        send_res = tg_send_message(
+            cfg["bot_token"],
+            chat_ids[0],
+            f"✅ <b>Bot Telegram collegato al Gestionale Horeca Suite!</b>\n"
+            f"🤖 Bot: @{_esc(res.get('username') or '')}\n"
+            f"📡 Modalità: <b>{_esc(mode_lbl)}</b>\n"
+            f"🆔 Chat ID: <code>{_esc(chat_ids[0])}</code>\n\n"
+            f"Scrivimi un comando o inviami un PDF per iniziare!",
+            reply_markup=_main_menu_keyboard(),
+        )
+        if send_res.get("ok"):
+            test_message_sent = True
+        else:
+            test_warning = _translate_telegram_error(send_res.get("description") or "Errore invio messaggio", res.get("username", ""))
+
+    return jsonify({
+        "ok": True,
+        **res,
+        "chat_id": cleaned_cid,
+        "auto_swapped": auto_swapped,
+        "bot_token_masked": _mask_token(cfg.get("bot_token") or ""),
+        "test_message_sent": test_message_sent,
+        "test_warning": test_warning,
+    })
 
 
 @telegram_bp.route("/api/telegram/detect_chat_id", methods=["POST"])
@@ -2174,33 +2713,69 @@ def api_telegram_detect_chat_id():
 
     data = request.get_json(silent=True) or {}
     if data.get("bot_token") and "..." not in str(data.get("bot_token")):
-        save_telegram_config({"bot_token": data["bot_token"]})
+        tok_in = _sanitize_bot_token(data["bot_token"])
+        if tok_in:
+            save_telegram_config({"bot_token": tok_in})
     cfg = get_telegram_config()
-    token = cfg.get("bot_token") or ""
+    token = _sanitize_bot_token(cfg.get("bot_token") or "")
     if not token:
         return jsonify({"ok": False, "error": "Inserisci prima il Bot Token Telegram."}), 400
 
-    # 1. Cerca nei log webhook recenti se qualcuno ha già inviato /start o /id
+    me = tg_api_call(token, "getMe", {})
+    if not me.get("ok"):
+        return jsonify({"ok": False, "error": _translate_telegram_error(me.get("description") or "Errore getMe")}), 400
+    me_res = me.get("result") or {}
+    username = me_res.get("username") or cfg.get("bot_username") or ""
+    bot_id = me_res.get("id")
+    start_link = f"https://t.me/{username}?start=connect" if username else ""
+    if username and username != cfg.get("bot_username"):
+        save_telegram_config({"bot_username": username})
+
+    # 1. Cerca nei log webhook/polling recenti se qualcuno ha già inviato /start o /id
     logs = get_recent_tg_logs(30)
     for lg in logs:
-        if lg.get("chat_id"):
-            cid = str(lg["chat_id"]).strip()
-            save_telegram_config({"chat_id": cid})
-            return jsonify({"ok": True, "chat_id": cid, "source": "webhook_logs"})
+        raw_cid = str(lg.get("chat_id") or "").strip()
+        if raw_cid and re.match(r"^-?\d{5,20}$", raw_cid) and str(raw_cid) != str(bot_id or ""):
+            save_telegram_config({"chat_id": raw_cid})
+            return jsonify({"ok": True, "chat_id": raw_cid, "source": "webhook_logs", "username": username, "start_link": start_link})
 
-    # 2. Altrimenti prova getUpdates temporaneamente (rimuovendo webhook solo se vuoto, altrimenti avvisa)
-    upd = tg_api_call(token, "getUpdates", {"limit": 10})
-    if upd.get("ok") and upd.get("result"):
-        for item in reversed(upd["result"]):
-            m = item.get("message") or item.get("edited_message") or {}
-            cid = (m.get("chat") or {}).get("id")
-            if cid:
-                save_telegram_config({"chat_id": str(cid)})
-                return jsonify({"ok": True, "chat_id": str(cid), "source": "getUpdates"})
+    # 2. Controlla se c'è un webhook attivo: getUpdates fallirebbe con 409 Conflict se non sospeso temporaneamente
+    wh_info = tg_api_call(token, "getWebhookInfo", {})
+    prev_hook_url = ((wh_info.get("result") or {}).get("url") or "").strip() if wh_info.get("ok") else ""
+    temp_deleted = False
+    if prev_hook_url:
+        del_res = tg_api_call(token, "deleteWebhook", {"drop_pending_updates": False})
+        temp_deleted = bool(del_res.get("ok"))
 
+    try:
+        upd = tg_api_call(
+            token,
+            "getUpdates",
+            {"limit": 20, "allowed_updates": ["message", "edited_message", "callback_query"]},
+        )
+        if upd.get("ok") and upd.get("result"):
+            for item in reversed(upd["result"]):
+                m = item.get("message") or item.get("edited_message") or ((item.get("callback_query") or {}).get("message") or {})
+                cid = (m.get("chat") or {}).get("id")
+                if cid and str(cid) != str(bot_id or ""):
+                    save_telegram_config({"chat_id": str(cid)})
+                    return jsonify({"ok": True, "chat_id": str(cid), "source": "getUpdates", "username": username, "start_link": start_link})
+    finally:
+        if temp_deleted and prev_hook_url:
+            restore_payload = {
+                "url": prev_hook_url,
+                "allowed_updates": ["message", "edited_message", "callback_query"],
+            }
+            if cfg.get("webhook_secret"):
+                restore_payload["secret_token"] = cfg["webhook_secret"]
+            tg_api_call(token, "setWebhook", restore_payload)
+
+    at_bot = f"@{username}" if username else "il bot"
     return jsonify({
         "ok": False,
-        "error": "Nessun messaggio ricevuto ancora. Apri il bot su Telegram, premi Avvia / scrivi /start o /id e riprova.",
+        "username": username,
+        "start_link": start_link,
+        "error": f"Nessun messaggio trovato ancora per {at_bot}. Apri il bot su Telegram, premi AVVIA (/start) o scrivi /id, poi riclicca 'Rileva Automaticamente'.",
     }), 404
 
 
@@ -2209,11 +2784,24 @@ def api_telegram_test():
     if not session.get("logged_in"):
         return jsonify({"ok": False, "error": "Non autorizzato"}), 401
 
+    data = request.get_json(silent=True) or {}
+    if data:
+        cur_cfg = get_telegram_config()
+        updates, _, val_err = _prepare_and_validate_payload(data, cur_cfg)
+        if val_err:
+            return jsonify({"ok": False, "error": val_err}), 400
+        save_telegram_config(updates)
+
     cfg = get_telegram_config()
-    token = cfg.get("bot_token") or ""
+    token = _sanitize_bot_token(cfg.get("bot_token") or "")
     chat_ids = _authorized_chat_ids(cfg)
     if not token or not chat_ids:
         return jsonify({"ok": False, "error": "Configura Bot Token e Chat ID prima di inviare il test."}), 400
+
+    bot_id_guess = token.split(":")[0] if ":" in token and token.split(":")[0].isdigit() else None
+    _, cid_err = _validate_and_clean_chat_ids(cfg.get("chat_id"), bot_id=bot_id_guess)
+    if cid_err:
+        return jsonify({"ok": False, "error": cid_err}), 400
 
     res = tg_send_message(
         token,
@@ -2223,14 +2811,33 @@ def api_telegram_test():
     )
     if res.get("ok"):
         return jsonify({"ok": True, "message": f"Messaggio di test inviato al Chat ID {chat_ids[0]}!"})
-    return jsonify({"ok": False, "error": res.get("description", "Errore Telegram")}), 400
+    uname = cfg.get("bot_username") or ""
+    return jsonify({
+        "ok": False,
+        "start_link": f"https://t.me/{uname}?start=connect" if uname else "",
+        "error": _translate_telegram_error(res.get("description", "Errore Telegram"), uname),
+    }), 400
 
 
 @telegram_bp.route("/api/telegram/send_daily_report", methods=["POST"])
 def api_telegram_send_daily_report():
     if not session.get("logged_in"):
         return jsonify({"ok": False, "error": "Non autorizzato"}), 401
+    data = request.get_json(silent=True) or {}
+    if data:
+        cur_cfg = get_telegram_config()
+        updates, _, val_err = _prepare_and_validate_payload(data, cur_cfg)
+        if val_err:
+            return jsonify({"ok": False, "error": val_err}), 400
+        save_telegram_config(updates)
     res = send_daily_telegram_digest(force=True)
+    if not res.get("ok"):
+        cfg = get_telegram_config()
+        uname = cfg.get("bot_username") or ""
+        res = dict(res)
+        res["error"] = _translate_telegram_error(res.get("error") or "Errore invio report", uname)
+        if uname:
+            res["start_link"] = f"https://t.me/{uname}?start=connect"
     return jsonify(res), (200 if res.get("ok") else 400)
 
 
@@ -2297,3 +2904,12 @@ def init_telegram_bot(
 
     _ensure_telegram_tables()
     _start_scheduler_once()
+    try:
+        saved = get_telegram_config()
+        if saved.get("bot_token"):
+            m = (saved.get("connection_mode") or "auto").lower()
+            _, is_loc = _normalize_public_url(saved.get("public_url") or "")
+            if m == "polling" or (m == "auto" and is_loc):
+                _start_polling_thread()
+    except Exception as _pe:
+        print(f"[Telegram] Warning starting polling: {_pe}")
