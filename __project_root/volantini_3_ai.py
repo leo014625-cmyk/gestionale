@@ -440,18 +440,7 @@ def extract_brand_imballo_and_copy(raw_name: str, categoria: str = "", idx: int 
     c_low = (categoria or "").lower()
     n_low = name_clean.lower()
 
-    if not brand_found:
-        if any(k in n_low or k in c_low for k in ["prosciutt", "salame", "lonza", "speck", "bresaola", "mortadella", "salum"]):
-            fallback_brands = ["S.Alessandro", "Antica Norcineria", "Maestri Salumieri", "San Francesco", "Valpadana"]
-        elif any(k in n_low or k in c_low for k in ["salmone", "polpo", "gamber", "pesce", "ittic", "calamar"]):
-            fallback_brands = ["Pregis Mare", "Blue Ocean", "Nordic Superior", "Pescato Scelto"]
-        elif any(k in n_low or k in c_low for k in ["angus", "scottona", "manzo", "hamburger", "carne"]):
-            fallback_brands = ["Pregis Grill", "Prime Butchery", "Master Beef", "Selezione Carni"]
-        else:
-            fallback_brands = ["Pregis", "Linea Cucina", "Gastronomia", "Dispensa Chef"]
-        brand_found = fallback_brands[idx % len(fallback_brands)]
-
-    # Note spontanee ed essenziali per la ristorazione (nessun target/bollino)
+    # Note spontanee ed essenziali per la ristorazione (nessun brand inventato né bollini)
     if any(k in n_low or k in c_low for k in ["prosciutt", "salame", "lonza", "speck", "bresaola", "mortadella", "salum"]):
         copies = [
             "Lavorazione tradizionale a stagionatura lenta, ideale per taglieri e banco.",
@@ -478,7 +467,7 @@ def extract_brand_imballo_and_copy(raw_name: str, categoria: str = "", idx: int 
         "titolo_pulito": beautify_product_name(name_clean),
         "brand": brand_found,
         "imballo": imballo,
-        "descrizione_ai": copies[idx % len(copies)]
+        "descrizione_ai": copies[idx % len(copies)] if copies else ""
     }
 
 
@@ -593,9 +582,193 @@ Restituisci SOLO un oggetto JSON:
     return None
 
 
-def build_rich_flyer_data(raw_products: list, filename: str = "", user_prompt: str = "", per_page: int = 10, ai_beautified: bool = True) -> dict:
-    """Costruisce il Volantino PREGIS 3.0 con struttura spontanea, logo pulito, sfondo sotto i prodotti e nessun bollino."""
+def pack_items_into_a4_pages(items: list, cols: int = 3, rows: int = 4) -> list:
+    """
+    Impacchetta i prodotti su griglie A4 rigorose (rows x cols) usando un algoritmo 2D di occupazione:
+    nessuna card può mai sforare o tagliarsi a metà a fine pagina.
+    """
+    cols = max(2, min(4, int(cols or 3)))
+    rows = max(2, min(5, int(rows or 4)))
+
+    if not items:
+        return [{"page_number": 1, "items": []}]
+
+    def _new_occ():
+        return [[False] * cols for _ in range(rows)]
+
+    def _can_place(occ, r0, c0, rs, cs):
+        if r0 + rs > rows or c0 + cs > cols:
+            return False
+        for rr in range(r0, r0 + rs):
+            for cc in range(c0, c0 + cs):
+                if occ[rr][cc]:
+                    return False
+        return True
+
+    def _mark(occ, r0, c0, rs, cs):
+        for rr in range(r0, r0 + rs):
+            for cc in range(c0, c0 + cs):
+                occ[rr][cc] = True
+
+    def _find_slot(occ, rs, cs):
+        for r0 in range(rows - rs + 1):
+            for c0 in range(cols - cs + 1):
+                if _can_place(occ, r0, c0, rs, cs):
+                    return r0, c0
+        return None
+
+    pages = []
+    occ = _new_occ()
+    page_items = []
+
+    for src in items:
+        it = dict(src)
+        rs = max(1, min(int(it.get("row_span") or 1), rows))
+        cs = max(1, min(int(it.get("col_span") or 1), cols))
+
+        pos = _find_slot(occ, rs, cs)
+        if pos is None:
+            if page_items:
+                pages.append({"page_number": len(pages) + 1, "items": page_items})
+            occ = _new_occ()
+            page_items = []
+            pos = _find_slot(occ, rs, cs)
+            if pos is None:
+                rs = 1
+                cs = 1
+                pos = (0, 0)
+
+        r0, c0 = pos
+        _mark(occ, r0, c0, rs, cs)
+        it["row_span"] = rs
+        it["col_span"] = cs
+        it["grid_row"] = r0 + 1
+        it["grid_col"] = c0 + 1
+        page_items.append(it)
+
+    if page_items:
+        pages.append({"page_number": len(pages) + 1, "items": page_items})
+
+    return pages or [{"page_number": 1, "items": []}]
+
+
+def _derive_grid_from_per_page(per_page: int, grid_cols=None, grid_rows=None) -> tuple:
+    if grid_cols is not None and grid_rows is not None:
+        return (
+            max(2, min(4, int(grid_cols))),
+            max(2, min(5, int(grid_rows))),
+        )
+    pp = int(per_page or 12)
+    if pp <= 6:
+        return (2, 3)
+    if pp <= 9:
+        return (3, 3)
+    if pp <= 12:
+        return (3, 4)
+    return (4, 4)
+
+
+def _apply_rhythm_spans(items: list, layout_mode: str, grid_cols: int, grid_rows: int) -> None:
+    """Applica gli evidenziamenti dimensionali senza creare buchi o sbordamenti sulle pagine A4."""
+    if not items:
+        return
+    all_default = all(int(it.get("row_span") or 1) == 1 and int(it.get("col_span") or 1) == 1 for it in items)
+    if not all_default:
+        return
+
+    mode = (layout_mode or "pregis_spontaneo").strip()
+    if mode == "pregis_compatto":
+        return
+
+    n = len(items)
+    idx = 0
+    if mode == "pregis_spontaneo":
+        if grid_cols == 3 and grid_rows == 4:
+            while idx < n:
+                rem = n - idx
+                if rem >= 10:
+                    items[idx]["row_span"] = 2
+                    items[idx]["is_red_price"] = True
+                    items[idx + 3]["col_span"] = 2
+                    items[idx + 3]["is_red_price"] = True
+                    idx += 10
+                elif rem >= 4:
+                    items[idx]["row_span"] = 2
+                    items[idx]["is_red_price"] = True
+                    idx += min(rem, 11)
+                else:
+                    items[idx]["is_red_price"] = True
+                    break
+        elif grid_cols == 4 and grid_rows == 4:
+            while idx < n:
+                rem = n - idx
+                if rem >= 14:
+                    items[idx]["row_span"] = 2
+                    items[idx]["is_red_price"] = True
+                    items[idx + 4]["col_span"] = 2
+                    items[idx + 4]["is_red_price"] = True
+                    idx += 14
+                elif rem >= 6:
+                    items[idx]["row_span"] = 2
+                    items[idx]["is_red_price"] = True
+                    idx += min(rem, 15)
+                else:
+                    items[idx]["is_red_price"] = True
+                    break
+        elif grid_cols == 3 and grid_rows == 3:
+            while idx < n:
+                rem = n - idx
+                if rem >= 4:
+                    items[idx]["row_span"] = 2
+                    items[idx]["is_red_price"] = True
+                    idx += min(rem, 8)
+                else:
+                    items[idx]["is_red_price"] = True
+                    break
+        else:
+            items[0]["is_red_price"] = True
+    elif mode == "pregis_mosaico":
+        step = max(4, (grid_cols * grid_rows) - 2)
+        while idx < n:
+            rem = n - idx
+            if rem >= 6 and grid_cols >= 3:
+                items[idx + 1]["col_span"] = 2
+                items[idx + 1]["is_red_price"] = True
+                if idx + 4 < n and grid_rows >= 3:
+                    items[idx + 4]["row_span"] = 2
+                    items[idx + 4]["is_red_price"] = True
+            elif rem >= 2:
+                items[idx]["is_red_price"] = True
+            idx += step
+    elif mode == "pregis_vetrina":
+        step = max(4, (grid_cols * grid_rows) - 1)
+        while idx < n:
+            rem = n - idx
+            if rem >= 4 and grid_cols >= 3 and grid_rows >= 3:
+                target_i = idx + 1 if rem >= 2 else idx
+                items[target_i]["row_span"] = 2
+                items[target_i]["is_red_price"] = True
+            else:
+                items[idx]["is_red_price"] = True
+            idx += step
+
+
+def build_rich_flyer_data(
+    raw_products: list,
+    filename: str = "",
+    user_prompt: str = "",
+    per_page: int = 12,
+    ai_beautified: bool = True,
+    grid_cols: int = None,
+    grid_rows: int = None,
+    layout_mode: str = "pregis_spontaneo",
+) -> dict:
+    """Costruisce il Volantino PREGIS 3.0 con struttura spontanea, impaginazione rigorosa A4, logo pulito e nessun bollino."""
+    grid_cols, grid_rows = _derive_grid_from_per_page(per_page, grid_cols=grid_cols, grid_rows=grid_rows)
+    per_page = grid_cols * grid_rows
+
     db_by_code = {}
+    db_by_code_nozero = {}
     db_by_name = {}
     try:
         with _GET_DB() as conn:
@@ -609,7 +782,11 @@ def build_rich_flyer_data(raw_products: list, filename: str = "", user_prompt: s
             for r in cur.fetchall():
                 d = dict(r)
                 if d.get("codice"):
-                    db_by_code[str(d["codice"]).strip().upper()] = d
+                    c_u = str(d["codice"]).strip().upper()
+                    db_by_code[c_u] = d
+                    c_nz = c_u.lstrip("0")
+                    if c_nz and c_nz not in db_by_code_nozero:
+                        db_by_code_nozero[c_nz] = d
                 if d.get("nome"):
                     db_by_name[str(d["nome"]).strip().upper()] = d
     except Exception as e:
@@ -635,7 +812,8 @@ def build_rich_flyer_data(raw_products: list, filename: str = "", user_prompt: s
 
         p_int, p_dec, p_full = split_price_parts(p.get("prezzo_str") or p.get("prezzo") or 0)
 
-        db_match = db_by_code.get(code.upper()) or db_by_name.get(raw_name.upper())
+        code_u = code.upper()
+        db_match = db_by_code.get(code_u) or (db_by_code_nozero.get(code_u.lstrip("0")) if code_u else None) or db_by_name.get(raw_name.upper())
         img_url = str(p.get("immagine") or "")
         if not img_url and db_match and db_match.get("immagine"):
             img_val = db_match["immagine"]
@@ -645,7 +823,7 @@ def build_rich_flyer_data(raw_products: list, filename: str = "", user_prompt: s
         ai_it = ai_map.get(idx, {})
 
         titolo_clean = ai_it.get("titolo_ai") or p.get("titolo") or info["titolo_pulito"]
-        brand_clean = ai_it.get("brand_ai") or p.get("brand") or info["brand"]
+        brand_clean = str(p.get("brand") or info.get("brand") or "").strip()
         imballo_clean = ai_it.get("imballo_ai") or p.get("imballo") or info["imballo"]
         desc_clean = ai_it.get("descrizione_ai") or p.get("descrizione_ai") or info["descrizione_ai"]
 
@@ -669,29 +847,8 @@ def build_rich_flyer_data(raw_products: list, filename: str = "", user_prompt: s
             "is_red_price": bool(p.get("is_red_price", False))
         })
 
-    pages = []
-    if not enriched_items:
-        pages.append({"page_number": 1, "items": []})
-    else:
-        for p_idx in range(0, len(enriched_items), per_page):
-            chunk = enriched_items[p_idx:p_idx + per_page]
-            if all(it.get("row_span", 1) == 1 and it.get("col_span", 1) == 1 for it in chunk):
-                # Ritmo spontaneo invece della solita cornice rigida a 2 torri simmetriche
-                if len(chunk) >= 6:
-                    chunk[0]["row_span"] = 2
-                    chunk[0]["is_red_price"] = True
-                    chunk[4]["col_span"] = 2
-                    chunk[4]["is_red_price"] = True
-                elif len(chunk) >= 3:
-                    chunk[0]["row_span"] = 2
-                    chunk[0]["is_red_price"] = True
-                elif len(chunk) >= 1:
-                    chunk[0]["is_red_price"] = True
-
-            pages.append({
-                "page_number": (p_idx // per_page) + 1,
-                "items": chunk
-            })
+    _apply_rhythm_spans(enriched_items, layout_mode=layout_mode, grid_cols=grid_cols, grid_rows=grid_rows)
+    pages = pack_items_into_a4_pages(enriched_items, cols=grid_cols, rows=grid_rows)
 
     nome_suggerito = os.path.splitext(filename)[0].replace("_", " ").strip() if filename else ""
 
@@ -705,10 +862,15 @@ def build_rich_flyer_data(raw_products: list, filename: str = "", user_prompt: s
         "stile": default_stile,
         "card_style": "card_spontanea",
         "custom_bg_url": "",
-        "layout_mode": "pregis_spontaneo",
+        "layout_mode": layout_mode or "pregis_spontaneo",
         "ai_beautified": ai_beautified,
-        "show_ai_descriptions": True,
+        "show_ai_descriptions": False,
+        "show_brand": False,
+        "show_code": True,
+        "grid_cols": grid_cols,
+        "grid_rows": grid_rows,
         "per_page": per_page,
+        "v3_layout_version": 2,
         "pages": pages
     }
 
@@ -718,6 +880,10 @@ def apply_smart_restyle(flyer_data: dict, prompt_text: str) -> dict:
 
     flyer_data["ai_beautified"] = True
     flyer_data.pop("show_ai_badges", None)
+    flyer_data["show_ai_descriptions"] = bool(flyer_data.get("show_ai_descriptions", False))
+    flyer_data["show_brand"] = bool(flyer_data.get("show_brand", False))
+    flyer_data["show_code"] = flyer_data.get("show_code", True) is not False
+    flyer_data["v3_layout_version"] = 2
 
     if any(k in p_low for k in ["legno", "bistrot", "sabbia", "naturale", "tavola", "rustic"]):
         flyer_data["stile"] = "sfondo_legno_bistrot"
@@ -749,7 +915,7 @@ def apply_smart_restyle(flyer_data: dict, prompt_text: str) -> dict:
     if "base" in p_low and ("classico" in p_low or "semplice" in p_low):
         flyer_data["ai_beautified"] = False
 
-    # Rigenera descrizioni e nomi con AI senza badge/target
+    # Rigenera titoli/note senza mai inventare marche fittizie né forzare descrizione/marca visibili
     all_items = [it for pg in (flyer_data.get("pages") or []) for it in (pg.get("items") or [])]
     ai_res = call_openai_vision_or_enrich(all_items, user_prompt=prompt_text)
     ai_map = {}
@@ -760,16 +926,23 @@ def apply_smart_restyle(flyer_data: dict, prompt_text: str) -> dict:
             if "idx" in x:
                 ai_map[int(x["idx"])] = x
 
-    flat_idx = 0
-    for pg in (flyer_data.get("pages") or []):
-        for it in (pg.get("items") or []):
-            it.pop("badge", None)
-            info = extract_brand_imballo_and_copy(it.get("nome_originale") or it.get("titolo", ""), it.get("categoria", ""), flat_idx)
-            upd = ai_map.get(flat_idx, {})
-            it["titolo"] = upd.get("titolo_ai") or beautify_product_name(it.get("titolo", ""))
-            it["brand"] = upd.get("brand_ai") or it.get("brand") or info["brand"]
-            it["descrizione_ai"] = upd.get("descrizione_ai") or it.get("descrizione_ai") or info["descrizione_ai"]
-            flat_idx += 1
+    for flat_idx, it in enumerate(all_items):
+        it.pop("badge", None)
+        info = extract_brand_imballo_and_copy(it.get("nome_originale") or it.get("titolo", ""), it.get("categoria", ""), flat_idx)
+        upd = ai_map.get(flat_idx, {})
+        it["titolo"] = upd.get("titolo_ai") or beautify_product_name(it.get("titolo", ""))
+        it["brand"] = str(it.get("brand") or info.get("brand") or "").strip()
+        it["descrizione_ai"] = upd.get("descrizione_ai") or it.get("descrizione_ai") or info["descrizione_ai"]
+
+    grid_cols, grid_rows = _derive_grid_from_per_page(
+        int(flyer_data.get("per_page") or 12),
+        grid_cols=flyer_data.get("grid_cols"),
+        grid_rows=flyer_data.get("grid_rows"),
+    )
+    flyer_data["grid_cols"] = grid_cols
+    flyer_data["grid_rows"] = grid_rows
+    flyer_data["per_page"] = grid_cols * grid_rows
+    flyer_data["pages"] = pack_items_into_a4_pages(all_items, cols=grid_cols, rows=grid_rows)
 
     return flyer_data
 
@@ -820,7 +993,12 @@ def api_volantini_3_genera_da_pdf():
         return jsonify({"ok": False, "error": "Non autorizzato"}), 401
 
     user_prompt = (request.form.get("prompt") or "").strip()
-    per_page = int(request.form.get("per_page") or 10)
+    grid_cols_raw = request.form.get("grid_cols")
+    grid_rows_raw = request.form.get("grid_rows")
+    grid_cols = int(grid_cols_raw) if grid_cols_raw else None
+    grid_rows = int(grid_rows_raw) if grid_rows_raw else None
+    per_page = int(request.form.get("per_page") or 12)
+    layout_mode = (request.form.get("layout_mode") or "pregis_spontaneo").strip()
     categoria_id = request.form.get("categoria_id")
     raw_text = (request.form.get("raw_text") or "").strip()
 
@@ -864,7 +1042,7 @@ def api_volantini_3_genera_da_pdf():
                         FROM prodotti p
                         LEFT JOIN categorie c ON p.categoria_id = c.id
                         WHERE COALESCE(p.eliminato, FALSE) = FALSE
-                        ORDER BY p.id DESC LIMIT 20
+                        ORDER BY p.id DESC LIMIT 60
                     """)
                 else:
                     cur.execute("""
@@ -872,7 +1050,7 @@ def api_volantini_3_genera_da_pdf():
                         FROM prodotti p
                         LEFT JOIN categorie c ON p.categoria_id = c.id
                         WHERE p.categoria_id = %s AND COALESCE(p.eliminato, FALSE) = FALSE
-                        ORDER BY p.nome LIMIT 30
+                        ORDER BY p.nome LIMIT 60
                     """, (int(categoria_id),))
                 for r in cur.fetchall():
                     d = dict(r)
@@ -910,7 +1088,16 @@ def api_volantini_3_genera_da_pdf():
             "error": "Nessun prodotto trovato nel file caricato. Assicurati che il PDF contenga codici e prezzi oppure scegli una categoria dal catalogo."
         }), 400
 
-    flyer_data = build_rich_flyer_data(products, filename=filename, user_prompt=user_prompt, per_page=per_page, ai_beautified=True)
+    flyer_data = build_rich_flyer_data(
+        products,
+        filename=filename,
+        user_prompt=user_prompt,
+        per_page=per_page,
+        ai_beautified=True,
+        grid_cols=grid_cols,
+        grid_rows=grid_rows,
+        layout_mode=layout_mode,
+    )
     if vision_title:
         flyer_data["titolo"] = vision_title
     if user_prompt:
@@ -918,7 +1105,7 @@ def api_volantini_3_genera_da_pdf():
 
     return jsonify({
         "ok": True,
-        "message": f"✨ Volantino PREGIS 3.0 generato e abbellito con AI ({len(products)} prodotti in {len(flyer_data['pages'])} pagine)!",
+        "message": f"✨ Volantino PREGIS 3.0 generato con impaginazione A4 ({len(products)} prodotti in {len(flyer_data['pages'])} pagine)!",
         "flyer": flyer_data
     })
 
@@ -1011,6 +1198,59 @@ def api_volantini_3_elimina(vol_id):
             conn.commit()
             saved_list = _fetch_saved_list(cur)
         return jsonify({"ok": True, "saved_list": saved_list})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+@volantini3_bp.route("/api/volantini-3/cerca-prodotti", methods=["GET"])
+def api_volantini_3_cerca_prodotti():
+    """Ricerca rapida prodotti nel catalogo aziendale da aggiungere in 1 clic al volantino 3.0."""
+    if not session.get("logged_in"):
+        return jsonify({"ok": False, "error": "Non autorizzato"}), 401
+
+    q = (request.args.get("q") or "").strip().lower()
+    cat_id_raw = (request.args.get("categoria_id") or "").strip()
+
+    where_clauses = ["COALESCE(p.eliminato, FALSE) = FALSE"]
+    params = []
+    if q:
+        like_pat = f"%{q}%"
+        where_clauses.append("(LOWER(COALESCE(p.nome, '')) LIKE %s OR LOWER(COALESCE(p.codice, '')) LIKE %s)")
+        params.extend([like_pat, like_pat])
+    if cat_id_raw and cat_id_raw.isdigit():
+        where_clauses.append("p.categoria_id = %s")
+        params.append(int(cat_id_raw))
+
+    sql = f"""
+        SELECT p.id, p.codice, p.nome, p.prezzo, p.immagine, c.nome AS categoria
+        FROM prodotti p
+        LEFT JOIN categorie c ON p.categoria_id = c.id
+        WHERE {' AND '.join(where_clauses)}
+        ORDER BY CASE WHEN p.immagine IS NOT NULL AND p.immagine != '' THEN 0 ELSE 1 END, p.nome ASC
+        LIMIT 40
+    """
+
+    prodotti = []
+    try:
+        with _GET_DB() as conn:
+            cur = conn.cursor()
+            cur.execute(sql, tuple(params))
+            for r in cur.fetchall():
+                d = dict(r)
+                img_v = str(d.get("immagine") or "").strip()
+                if img_v and not img_v.startswith(("http://", "https://", "/", "data:")):
+                    img_u = f"/static/uploads/volantino_prodotti/{img_v}"
+                else:
+                    img_u = img_v
+                prodotti.append({
+                    "id": d["id"],
+                    "codice": str(d.get("codice") or "").strip(),
+                    "nome": str(d.get("nome") or "Prodotto").strip(),
+                    "prezzo": float(d.get("prezzo") or 0.0),
+                    "categoria": str(d.get("categoria") or "").strip(),
+                    "immagine": img_u,
+                })
+        return jsonify({"ok": True, "prodotti": prodotti})
     except Exception as e:
         return jsonify({"ok": False, "error": str(e)}), 500
 
