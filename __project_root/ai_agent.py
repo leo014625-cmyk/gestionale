@@ -4,6 +4,7 @@ import sys
 import csv
 import io
 import json
+import uuid
 import zipfile
 import tempfile
 import xml.etree.ElementTree as ET
@@ -584,7 +585,32 @@ def get_db_snapshot():
             except Exception:
                 pass
 
+        # Conteggi rapidi scadenze & volantini per l'agente AI
+        scadenze_count = 0
+        try:
+            cur.execute("SELECT COUNT(*) AS n FROM promo_scadenze_prodotti")
+            row_sc = cur.fetchone()
+            scadenze_count = int((row_sc["n"] if isinstance(row_sc, dict) else row_sc[0]) or 0) if row_sc else 0
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+
+        volantini_count = 0
+        for v_tbl in ("volantino_beta", "volantini_beta", "volantini_3_ai"):
+            try:
+                cur.execute(f"SELECT COUNT(*) AS n FROM {v_tbl}")
+                rv = cur.fetchone()
+                volantini_count += int((rv["n"] if isinstance(rv, dict) else rv[0]) or 0) if rv else 0
+            except Exception:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+
     senza_cat = [p for p in prodotti if not p.get("categoria_id")]
+    zone_list = sorted({str(c.get("zona") or "").strip() for c in clienti if str(c.get("zona") or "").strip()})
     return {
         "oggi": str(oggi),
         "settimana_corrente": settimana_corr,
@@ -593,13 +619,16 @@ def get_db_snapshot():
         "domenica_corrente": str(domenica_corr),
         "categorie": categorie,
         "categorie_nomi": [c["nome"] for c in categorie],
+        "zone": zone_list,
         "clienti": clienti,
         "prodotti": prodotti,
         "prodotti_senza_categoria": senza_cat,
         "visite": visite,
         "ordini_settimana": ordini_settimana,
         "fatturato_mensile": fatturato_mensile,
-        "comparazioni": comparazioni
+        "comparazioni": comparazioni,
+        "scadenze_count": scadenze_count,
+        "volantini_count": volantini_count,
     }
 
 
@@ -663,15 +692,127 @@ def enrich_products_with_db_status(items: list, snapshot: dict, cliente_id: int 
     return enriched
 
 
+_CLIENT_NOISE_WORDS = {
+    "ristorante", "pizzeria", "trattoria", "osteria", "bar", "hotel", "albergo",
+    "bistro", "bistrot", "locanda", "mensa", "srl", "srls", "snc", "sas", "spa",
+    "cliente", "clienti", "scheda", "dimmi", "tutto", "quanto", "quale", "quali",
+    "fatturato", "telefono", "email", "mail", "numero", "ordini", "ordine", "visita",
+    "visite", "consegna", "consegne", "listino", "prodotti", "prodotto", "zona",
+    "della", "dello", "delle", "degli", "alla", "allo", "alle", "agli", "sul", "sulla",
+    "come", "cosa", "lavora", "compra", "paga", "meno", "oggi", "domani", "mese",
+}
+
+
+def _match_client_in_text_only(text: str, clienti_list: list):
+    if not text or not clienti_list:
+        return None
+    q = str(text).strip().lower()
+    for c in clienti_list:
+        if (c.get("nome") or "").strip().lower() == q:
+            return c
+    # Preferisci match esatti di sottostringa più lunghi
+    best_sub = None
+    best_sub_len = 0
+    for c in clienti_list:
+        cname = (c.get("nome") or "").strip().lower()
+        if len(cname) >= 3 and cname in q:
+            if len(cname) > best_sub_len:
+                best_sub = c
+                best_sub_len = len(cname)
+    if best_sub:
+        return best_sub
+
+    # Match parziale su token distintivi (es. "Mario" -> "Ristorante Da Mario")
+    q_tokens = [w for w in re.findall(r"[a-zA-ZÀ-ÿ0-9']{3,}", q) if w not in _CLIENT_NOISE_WORDS]
+    if not q_tokens:
+        return None
+    best_tok_cli = None
+    best_tok_score = 0.0
+    for c in clienti_list:
+        cname = (c.get("nome") or "").strip().lower()
+        c_tokens = [w for w in re.findall(r"[a-zA-ZÀ-ÿ0-9']{3,}", cname) if w not in _CLIENT_NOISE_WORDS]
+        if not c_tokens:
+            continue
+        hits = 0.0
+        for qt in q_tokens:
+            if qt in c_tokens:
+                hits += 2.0
+            elif len(qt) >= 4 and any(qt in ct or ct in qt for ct in c_tokens if len(ct) >= 4):
+                hits += 1.2
+        if hits > 0:
+            score = hits + (hits / max(len(c_tokens), 1))
+            if score > best_tok_score:
+                best_tok_score = score
+                best_tok_cli = c
+    return best_tok_cli if best_tok_score >= 1.2 else None
+
+
+def _fuzzy_find_client(text: str, clienti_list: list, page_client_id: int = None, history: list = None):
+    hit = _match_client_in_text_only(text, clienti_list)
+    if hit:
+        return hit
+
+    q_low = (text or "").lower()
+    has_deictic = any(k in q_low for k in (
+        "questo cliente", "questa scheda", "di lui", "suo", "sua", "suoi", "sue", "loro",
+        "qui", "consegna", "telefono", "email", "fatturato", "prodotti lavora", "che lavora", "prezzi"
+    ))
+    if page_client_id and (not text or has_deictic):
+        for c in clienti_list:
+            if int(c["id"]) == int(page_client_id):
+                return c
+
+    if history and (not text or has_deictic or q_low.startswith(("e ", "ed ", "ma ", "invece "))):
+        for turn in reversed(history[-8:]):
+            if not isinstance(turn, dict):
+                continue
+            h_txt = str(turn.get("content") or "")
+            h_hit = _match_client_in_text_only(h_txt, clienti_list)
+            if h_hit:
+                return h_hit
+    return None
+
+
+def _fuzzy_find_products(query_text: str, prodotti_list: list, limit: int = 12) -> list:
+    if not query_text or not prodotti_list:
+        return []
+    q_low = query_text.strip().lower()
+    raw_codes = {tok.upper() for tok in re.findall(r"\b[A-Za-z0-9\-]{2,18}\b", query_text) if any(ch.isdigit() for ch in tok)}
+    stripped_codes = {c.lstrip("0") for c in raw_codes if c.lstrip("0")}
+
+    noise = {
+        "quanto", "costa", "costano", "prezzo", "prezzi", "listino", "prodotto", "prodotti",
+        "articolo", "articoli", "chi", "lavora", "compra", "acquista", "dimmi", "mostrami",
+        "trovami", "cerca", "qual", "quale", "quali", "del", "della", "dello", "dei", "delle",
+        "degli", "con", "per", "sul", "sulla", "euro", "che", "abbiamo", "costoso", "economico",
+    }
+    q_tokens = [w for w in re.findall(r"[a-zA-ZÀ-ÿ0-9]{3,}", q_low) if w not in noise]
+
+    scored = []
+    for p in prodotti_list:
+        cod = str(p.get("codice") or "").strip().upper()
+        nom = str(p.get("nome") or "").strip().lower()
+        score = 0.0
+        if cod and (cod in raw_codes or (cod.lstrip("0") and cod.lstrip("0") in stripped_codes)):
+            score = 100.0
+        elif len(nom) >= 4 and nom in q_low:
+            score = 80.0 + len(nom) * 0.1
+        elif q_tokens:
+            hits = sum(1 for tk in q_tokens if tk in nom)
+            if hits > 0:
+                nom_tokens = re.findall(r"[a-zA-ZÀ-ÿ0-9]{3,}", nom)
+                score = hits * 10.0 + (hits / max(len(nom_tokens), 1)) * 5.0
+        if score >= 10.0:
+            scored.append((score, p))
+
+    scored.sort(key=lambda x: (-x[0], str(x[1].get("nome") or "")))
+    return [p for _, p in scored[:limit]]
+
+
 def find_best_client(client_query: str, clienti_list: list, page_client_id: int = None):
-    if client_query:
-        q = client_query.strip().lower()
-        for c in clienti_list:
-            if c["nome"].lower() == q:
-                return c
-        for c in clienti_list:
-            if q in c["nome"].lower() or c["nome"].lower() in q:
-                return c
+    hit = _fuzzy_find_client(client_query, clienti_list, page_client_id=page_client_id)
+    if hit:
+        return hit
     if page_client_id:
         for c in clienti_list:
             if int(c["id"]) == int(page_client_id):
@@ -2073,6 +2214,620 @@ def get_revenue_growth_opportunities(snapshot: dict = None) -> dict:
 
 
 # ==============================================================================
+# MOTORE LISTINI: VARIAZIONI PREZZI PDF & RECUPERO CLIENTI CONCORRENZA
+# ==============================================================================
+def _ensure_variazioni_table(cur):
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS variazioni_prezzi_storico (
+            id TEXT PRIMARY KEY,
+            filename TEXT,
+            totale_prodotti INTEGER,
+            totale_opportunita INTEGER,
+            dati_json TEXT,
+            creato_il TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+
+def _extract_variation_pct_from_text(line: str) -> float | None:
+    s = str(line or "")
+    s_low = s.lower()
+    # Gestisce (-10%), (-8,5 %), -10%, +5%, ribasso 10%, sconto 8%
+    m_paren = re.search(r"\(\s*([+-]?\s*\d+(?:[\.,]\d+)?)\s*%\s*\)", s)
+    if m_paren:
+        raw_num = m_paren.group(1).replace(" ", "").replace(",", ".")
+        val = float(raw_num)
+        # In ambito contabile/listino "(10%)" senza '+' indica quasi sempre riduzione, salvo parola 'aumento'
+        if not raw_num.startswith(("+", "-")) and not any(k in s_low for k in ("aument", "rincar", "increment")):
+            val = -abs(val)
+        return round(val, 2)
+
+    m_signed = re.search(r"([+-])\s*(\d+(?:[\.,]\d+)?)\s*%", s)
+    if m_signed:
+        sgn = -1.0 if m_signed.group(1) == "-" else 1.0
+        val = float(m_signed.group(2).replace(",", "."))
+        return round(sgn * val, 2)
+
+    m_plain = re.search(r"(\d+(?:[\.,]\d+)?)\s*%", s)
+    if m_plain:
+        val = float(m_plain.group(1).replace(",", "."))
+        if any(k in s_low for k in ("ribass", "scont", "calo", "cala", "riduz", "dimin", "meno", "promo", "offert", "tagli")):
+            return round(-abs(val), 2)
+        if any(k in s_low for k in ("aument", "rincar", "increment", "raddop")):
+            return round(abs(val), 2)
+        return round(val, 2)
+
+    m_word = re.search(r"(?:ribasso|sconto|calo|riduzione|diminuzione|variazione|aumento|rincaro)\s*(?:del|di|:)?\s*([+-]?\s*\d+(?:[\.,]\d+)?)\s*%?", s_low)
+    if m_word:
+        raw_num = m_word.group(1).replace(" ", "").replace(",", ".")
+        val = float(raw_num)
+        if any(k in s_low for k in ("ribass", "scont", "cal", "riduz", "dimin")) and val > 0:
+            val = -val
+        return round(val, 2)
+    return None
+
+
+def _parse_price_variation_line(line: str) -> dict | None:
+    s = re.sub(r"\s+", " ", str(line or "").replace("\t", " ")).strip()
+    if len(s) < 4:
+        return None
+    s_low = s.lower()
+    if any(h in s_low for h in ("codice", "descrizione", "variazione")) and not re.search(r"\d+(?:[\.,]\d+)?\s*%", s) and not re.search(r"\d+[\.,]\d{2}", s):
+        return None
+    if re.match(r"^(?:pagina|pag\.?|totale\s+righe|listino\s+variazioni)\b", s_low):
+        return None
+
+    var_pct = _extract_variation_pct_from_text(s)
+
+    # Estrai prezzi escludendo token %, date e pesi/quantità con unità di misura
+    s_no_pct = re.sub(r"\(?\s*[+-]?\s*\d+(?:[\.,]\d+)?\s*%\s*\)?", " ", s)
+    s_no_pct = re.sub(r"\b\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}\b", " ", s_no_pct)
+
+    old_price_pdf = 0.0
+    new_price_pdf = 0.0
+    m_arrow = re.search(
+        r"(?:da\s*)?€?\s*(\d{1,5}[\.,]\d{2})\s*(?:€|eur)?\s*(?:->|→|=>|\ba\b)\s*€?\s*(\d{1,5}[\.,]\d{2})",
+        s_no_pct,
+        flags=re.IGNORECASE,
+    )
+    if m_arrow:
+        old_price_pdf = float(m_arrow.group(1).replace(",", "."))
+        new_price_pdf = float(m_arrow.group(2).replace(",", "."))
+    else:
+        price_matches = []
+        for pm in re.finditer(r"(?:€\s*)?(\d{1,5}[\.,]\d{2})(?:\s*€)?", s_no_pct):
+            after = s_no_pct[pm.end():pm.end() + 8].strip().lower()
+            if re.match(r"^(?:kg|gr?|ml|lt|l|pz|ct|cf)\b", after):
+                continue
+            val = float(pm.group(1).replace(",", "."))
+            if val > 0:
+                price_matches.append(val)
+        if len(price_matches) >= 2:
+            old_price_pdf = price_matches[-2]
+            new_price_pdf = price_matches[-1]
+        elif len(price_matches) == 1:
+            if "nuovo" in s_low and "vecchio" not in s_low:
+                new_price_pdf = price_matches[0]
+            else:
+                old_price_pdf = price_matches[0]
+
+    if var_pct is None and old_price_pdf > 0 and new_price_pdf > 0 and abs(old_price_pdf - new_price_pdf) > 0.001:
+        var_pct = round((new_price_pdf - old_price_pdf) / old_price_pdf * 100.0, 2)
+    elif var_pct is not None and old_price_pdf > 0 and new_price_pdf > 0:
+        # Correggi il segno se vecchio & nuovo prezzo indicano calo/aumento chiaro
+        if new_price_pdf < old_price_pdf and var_pct > 0:
+            var_pct = -abs(var_pct)
+        elif new_price_pdf > old_price_pdf and var_pct < 0:
+            var_pct = abs(var_pct)
+    elif var_pct is None:
+        return None
+
+    # Estrai codice e nome pulendo prezzi, percentuali e parole chiave variazione
+    clean_body = s_no_pct
+    clean_body = re.sub(r"(?:€\s*)?\d{1,5}[\.,]\d{2}(?:\s*€)?", " ", clean_body)
+    clean_body = re.sub(r"\b(?:da|a|vecchio|nuovo|var\.?|variazione|ribasso|sconto|calo|aumento|rincaro|listino|prezzo)\b", " ", clean_body, flags=re.IGNORECASE)
+    clean_body = re.sub(r"(?:->|→|=>|\|)", " ", clean_body)
+    clean_body = re.sub(r"\s+", " ", clean_body).strip(" -:;•*")
+    if not clean_body:
+        return None
+
+    parts = clean_body.split()
+    codice = ""
+    if parts and re.match(r"^[A-Za-z0-9\-\.]{2,18}$", parts[0]) and any(ch.isdigit() for ch in parts[0]):
+        if not re.match(r"^\d+(?:[\.,]\d+)?(?:kg|g|gr|ml|lt|pz)$", parts[0], flags=re.IGNORECASE):
+            codice = parts[0].strip()
+            parts = parts[1:]
+    nome = " ".join(parts).strip(" -:;•*")
+    if not nome and not codice:
+        return None
+
+    return {
+        "codice": codice,
+        "nome": nome or codice,
+        "variazione_pct": round(float(var_pct), 2),
+        "prezzo_vecchio_pdf": round(old_price_pdf, 2) if old_price_pdf > 0 else 0.0,
+        "prezzo_nuovo_pdf": round(new_price_pdf, 2) if new_price_pdf > 0 else 0.0,
+    }
+
+
+def _openai_extract_price_variations(raw_text: str) -> list[dict]:
+    api_key, model = get_openai_config()
+    if not api_key or not raw_text.strip():
+        return []
+    prompt = (
+        "Estrai da questo testo di variazione prezzi listino una lista JSON "
+        "nel formato {\"items\": [{\"codice\": \"\", \"nome\": \"\", \"variazione_pct\": -10.0, "
+        "\"prezzo_vecchio_pdf\": 0.0, \"prezzo_nuovo_pdf\": 0.0}]}. "
+        "Usa variazione_pct negativa per ribassi/sconti/diminuzioni e positiva per aumenti.\n\n"
+        + raw_text[:6000]
+    )
+    try:
+        r = requests.post(
+            "https://api.openai.com/v1/chat/completions",
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json={
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+                "response_format": {"type": "json_object"},
+                "temperature": 0.0,
+            },
+            timeout=20,
+        )
+        if r.status_code != 200:
+            return []
+        content = r.json()["choices"][0]["message"]["content"]
+        parsed = json.loads(content)
+        out = []
+        for it in (parsed.get("items") or []):
+            nom = str(it.get("nome") or "").strip()
+            cod = str(it.get("codice") or "").strip()
+            if not nom and not cod:
+                continue
+            vp = float(it.get("variazione_pct") or 0.0)
+            out.append({
+                "codice": cod,
+                "nome": nom or cod,
+                "variazione_pct": round(vp, 2),
+                "prezzo_vecchio_pdf": round(float(it.get("prezzo_vecchio_pdf") or 0.0), 2),
+                "prezzo_nuovo_pdf": round(float(it.get("prezzo_nuovo_pdf") or 0.0), 2),
+            })
+        return out
+    except Exception:
+        return []
+
+
+def parse_price_variation_pdf(pdf_path: str = None, raw_text: str = "") -> list[dict]:
+    """Estrae codice, nome e % variazione prezzo da un PDF (tabelle o testo) o da testo incollato."""
+    table_lines = []
+    text_lines = []
+    if pdf_path and os.path.exists(pdf_path):
+        try:
+            import pdfplumber
+            with pdfplumber.open(pdf_path) as pdf:
+                for page in pdf.pages:
+                    for tbl in (page.extract_tables() or []):
+                        for row in tbl:
+                            cells = [str(c or "").replace("\n", " ").strip() for c in row if str(c or "").strip()]
+                            if cells:
+                                table_lines.append(" | ".join(cells))
+                    txt = page.extract_text() or ""
+                    for ln in txt.splitlines():
+                        if ln.strip():
+                            text_lines.append(ln.strip())
+        except Exception as e:
+            print(f"[PriceVariation PDF] warning: {e}")
+
+    for ln in str(raw_text or "").splitlines():
+        if ln.strip():
+            text_lines.append(ln.strip())
+
+    items = []
+    seen = set()
+    for ln in (table_lines + text_lines):
+        parsed = _parse_price_variation_line(ln)
+        if not parsed:
+            continue
+        k = (parsed["codice"].upper(), re.sub(r"\s+", " ", parsed["nome"].upper()))
+        if k in seen:
+            continue
+        seen.add(k)
+        items.append(parsed)
+
+    if not items and (table_lines or text_lines):
+        joined = "\n".join((table_lines + text_lines)[:160])
+        items = _openai_extract_price_variations(joined)
+    return items
+
+
+def analyze_price_variations(
+    pdf_path: str = None,
+    raw_text: str = "",
+    items: list = None,
+    soglia_pct: float = 10.0,
+    filename: str = "",
+    save_history: bool = True,
+) -> dict:
+    """
+    Analizza un listino variazioni prezzi (PDF o righe) e individua i clienti che NON acquistano
+    quel prodotto da noi perché lo pagano meno altrove, mostrando se con il nuovo listino
+    battiamo o ci avviciniamo al prezzo che pagano.
+    """
+    try:
+        soglia = max(1.0, min(50.0, float(soglia_pct or 10.0)))
+    except Exception:
+        soglia = 10.0
+
+    parsed_items = []
+    if isinstance(items, list) and items:
+        for it in items:
+            nom = str(it.get("nome") or it.get("name") or "").strip()
+            cod = str(it.get("codice") or it.get("code") or "").strip()
+            if not nom and not cod:
+                continue
+            parsed_items.append({
+                "codice": cod,
+                "nome": nom or cod,
+                "variazione_pct": round(float(str(it.get("variazione_pct") or it.get("variazione") or 0).replace(",", ".").replace("%", "")), 2),
+                "prezzo_vecchio_pdf": round(parse_price_value(it.get("prezzo_vecchio_pdf") or it.get("prezzo_vecchio") or 0), 2),
+                "prezzo_nuovo_pdf": round(parse_price_value(it.get("prezzo_nuovo_pdf") or it.get("prezzo_nuovo") or 0), 2),
+            })
+    else:
+        parsed_items = parse_price_variation_pdf(pdf_path=pdf_path, raw_text=raw_text)
+
+    if not parsed_items:
+        return {
+            "ok": False,
+            "error": "Nessuna variazione di prezzo con percentuale rilevata nel PDF o nel testo. Assicurati che ogni riga contenga prodotto e percentuale (es. '13150574 Salmone Norvegese -10%').",
+        }
+
+    with _GET_DB() as conn:
+        cur = conn.cursor()
+        _ensure_variazioni_table(cur)
+        conn.commit()
+
+        cur.execute("""
+            SELECT p.id, p.codice, p.nome, p.prezzo, c.nome AS categoria_nome
+            FROM prodotti p
+            LEFT JOIN categorie c ON c.id = p.categoria_id
+            WHERE COALESCE(p.eliminato, FALSE) = FALSE
+        """)
+        all_prods = [dict(r) for r in cur.fetchall()]
+
+        cur.execute("SELECT id, nome, zona, telefono, fatturato_totale FROM clienti ORDER BY nome")
+        clienti_by_id = {int(r["id"]): dict(r) for r in cur.fetchall()}
+
+        cur.execute("""
+            SELECT cp.cliente_id, cp.prodotto_id, cp.lavorato, cp.potenziale, cp.prezzo_attuale, cp.prezzo_offerta
+            FROM clienti_prodotti cp
+        """)
+        cp_rows = [dict(r) for r in cur.fetchall()]
+
+        comp_rows = []
+        try:
+            cur.execute("""
+                SELECT id, cliente_id, cliente_nome, titolo, dati_json
+                FROM comparazioni_listini
+                ORDER BY aggiornato_il DESC
+                LIMIT 60
+            """)
+            comp_rows = [dict(r) for r in cur.fetchall()]
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+
+    by_code = {}
+    by_code_stripped = {}
+    for p in all_prods:
+        c = str(p.get("codice") or "").strip().upper()
+        if c:
+            by_code[c] = p
+            cs = c.lstrip("0")
+            if cs:
+                by_code_stripped[cs] = p
+
+    # Mappa coppie lavorate attivamente (lavorato == 1) per escluderle dai "non acquistano da noi"
+    worked_pairs = set()
+    non_buying_records = {}  # (cliente_id, prodotto_id) -> record
+    for r in cp_rows:
+        cid = int(r["cliente_id"])
+        pid = int(r["prodotto_id"])
+        is_lav = bool(r.get("lavorato"))
+        if is_lav:
+            worked_pairs.add((cid, pid))
+            continue
+        non_buying_records[(cid, pid)] = {
+            "cliente_id": cid,
+            "prodotto_id": pid,
+            "prezzo_attuale": parse_price_value(r.get("prezzo_attuale")),
+            "prezzo_offerta": parse_price_value(r.get("prezzo_offerta")),
+            "fonte": "Potenziale (Scheda)" if r.get("potenziale") else "Non Lavorato (Listino)",
+        }
+
+    # Integra anche eventuali prezzi concorrenza dal Comparatore Offerte
+    for comp in comp_rows:
+        cid = comp.get("cliente_id")
+        if cid is None:
+            continue
+        cid = int(cid)
+        try:
+            dj = json.loads(comp.get("dati_json") or "{}")
+            prods_comp = dj.get("prodotti") or (dj if isinstance(dj, list) else [])
+        except Exception:
+            prods_comp = []
+        for pc in prods_comp:
+            pa = parse_price_value(pc.get("prezzo_attuale"))
+            if pa <= 0:
+                continue
+            pid_c = pc.get("id") or pc.get("prodotto_id")
+            if pid_c is not None:
+                pid_c = int(pid_c)
+            else:
+                cod_c = str(pc.get("codice") or "").strip().upper()
+                hit_c = by_code.get(cod_c) or by_code_stripped.get(cod_c.lstrip("0"))
+                if hit_c:
+                    pid_c = int(hit_c["id"])
+            if not pid_c or (cid, pid_c) in worked_pairs:
+                continue
+            if (cid, pid_c) not in non_buying_records or non_buying_records[(cid, pid_c)]["prezzo_attuale"] <= 0:
+                non_buying_records[(cid, pid_c)] = {
+                    "cliente_id": cid,
+                    "prodotto_id": pid_c,
+                    "prezzo_attuale": pa,
+                    "prezzo_offerta": parse_price_value(pc.get("prezzo_nostro")),
+                    "fonte": f"Comparatore (#{comp['id']})",
+                }
+
+    # Match ogni riga PDF con il catalogo prodotti
+    matched_pdf_by_pid = {}
+    prodotti_analizzati = []
+    for it in parsed_items:
+        cod_up = it["codice"].upper()
+        cat_hit = (
+            by_code.get(cod_up)
+            or (by_code_stripped.get(cod_up.lstrip("0")) if cod_up.lstrip("0") else None)
+        )
+        if not cat_hit:
+            fuzzy_hits = _fuzzy_find_products(it["nome"], all_prods, limit=1)
+            cat_hit = fuzzy_hits[0] if fuzzy_hits else None
+
+        var_pct = float(it.get("variazione_pct") or 0.0)
+        p_base_cat = parse_price_value(cat_hit.get("prezzo")) if cat_hit else 0.0
+        p_old = it.get("prezzo_vecchio_pdf") or p_base_cat
+        p_new = it.get("prezzo_nuovo_pdf") or (round(p_old * (1.0 + var_pct / 100.0), 2) if p_old > 0 else 0.0)
+        if cat_hit:
+            matched_pdf_by_pid[int(cat_hit["id"])] = {
+                "pdf_item": it,
+                "prodotto": cat_hit,
+                "variazione_pct": var_pct,
+                "prezzo_vecchio_cat": p_old,
+                "prezzo_nuovo_cat": p_new,
+            }
+
+        prodotti_analizzati.append({
+            "codice": (cat_hit.get("codice") if cat_hit else it["codice"]) or it["codice"],
+            "nome": (cat_hit.get("nome") if cat_hit else it["nome"]) or it["nome"],
+            "prodotto_id": int(cat_hit["id"]) if cat_hit else None,
+            "trovato_a_catalogo": bool(cat_hit),
+            "variazione_pct": var_pct,
+            "prezzo_vecchio": round(p_old, 2),
+            "prezzo_nuovo": round(p_new, 2),
+            "num_opportunita": 0,
+        })
+
+    # Confronta i prodotti variati con tutti i clienti che NON li comprano da noi
+    clients_opp_map = {}
+    no_price_potentials = []
+    cnt_battuti = 0
+    cnt_vicinissimi = 0
+    cnt_avvicinati = 0
+    opp_by_pid_count = {}
+
+    for (cid, pid), rec in non_buying_records.items():
+        if pid not in matched_pdf_by_pid:
+            continue
+        cli = clienti_by_id.get(cid)
+        if not cli:
+            continue
+        m_info = matched_pdf_by_pid[pid]
+        prod = m_info["prodotto"]
+        pdf_it = m_info["pdf_item"]
+        var_pct = m_info["variazione_pct"]
+
+        prezzo_concorrenza = float(rec.get("prezzo_attuale") or 0.0)
+        nostro_old = float(rec.get("prezzo_offerta") or 0.0) or float(pdf_it.get("prezzo_vecchio_pdf") or 0.0) or parse_price_value(prod.get("prezzo"))
+        if var_pct != 0 and nostro_old > 0:
+            nostro_new = round(nostro_old * (1.0 + var_pct / 100.0), 2)
+        else:
+            nostro_new = float(pdf_it.get("prezzo_nuovo_pdf") or 0.0) or nostro_old
+
+        if prezzo_concorrenza <= 0:
+            if var_pct < 0:
+                no_price_potentials.append({
+                    "cliente_id": cid,
+                    "cliente_nome": cli["nome"],
+                    "prodotto_nome": prod["nome"],
+                    "codice": prod.get("codice") or "",
+                    "variazione_pct": var_pct,
+                    "nostro_prezzo_vecchio": round(nostro_old, 2),
+                    "nostro_prezzo_nuovo": round(nostro_new, 2),
+                    "fonte": rec.get("fonte") or "",
+                })
+            continue
+
+        if nostro_new <= 0:
+            continue
+
+        gap_vecchio_eur = round(nostro_old - prezzo_concorrenza, 2)
+        gap_vecchio_pct = round((nostro_old - prezzo_concorrenza) / prezzo_concorrenza * 100.0, 1)
+        gap_nuovo_eur = round(nostro_new - prezzo_concorrenza, 2)
+        gap_nuovo_pct = round((nostro_new - prezzo_concorrenza) / prezzo_concorrenza * 100.0, 1)
+        miglioramento_eur = round(nostro_old - nostro_new, 2)
+
+        if nostro_new <= prezzo_concorrenza:
+            stato = "battuto"
+            cnt_battuti += 1
+        elif nostro_new < nostro_old and gap_nuovo_pct <= soglia:
+            stato = "vicinissimo"
+            cnt_vicinissimi += 1
+        elif nostro_new < nostro_old:
+            stato = "avvicinato"
+            cnt_avvicinati += 1
+        else:
+            continue
+
+        opp_by_pid_count[pid] = opp_by_pid_count.get(pid, 0) + 1
+        entry = clients_opp_map.setdefault(cid, {
+            "cliente_id": cid,
+            "cliente_nome": cli["nome"],
+            "zona": cli.get("zona") or "",
+            "telefono": cli.get("telefono") or "",
+            "whatsapp_clean": _clean_wa_phone(cli.get("telefono")),
+            "fatturato_totale": round(float(cli.get("fatturato_totale") or 0.0), 2),
+            "num_battuti": 0,
+            "num_vicinissimi": 0,
+            "num_avvicinati": 0,
+            "miglior_miglioramento_eur": 0.0,
+            "prodotti": [],
+        })
+        if stato == "battuto":
+            entry["num_battuti"] += 1
+        elif stato == "vicinissimo":
+            entry["num_vicinissimi"] += 1
+        else:
+            entry["num_avvicinati"] += 1
+        if miglioramento_eur > entry["miglior_miglioramento_eur"]:
+            entry["miglior_miglioramento_eur"] = miglioramento_eur
+
+        entry["prodotti"].append({
+            "prodotto_id": pid,
+            "codice": prod.get("codice") or pdf_it.get("codice") or "",
+            "nome": prod["nome"],
+            "variazione_pct": var_pct,
+            "prezzo_cliente": round(prezzo_concorrenza, 2),
+            "nostro_prezzo_vecchio": round(nostro_old, 2),
+            "nostro_prezzo_nuovo": round(nostro_new, 2),
+            "gap_vecchio_eur": gap_vecchio_eur,
+            "gap_vecchio_pct": gap_vecchio_pct,
+            "gap_nuovo_eur": gap_nuovo_eur,
+            "gap_nuovo_pct": gap_nuovo_pct,
+            "miglioramento_eur": miglioramento_eur,
+            "pagava_meno_prima": bool(nostro_old > prezzo_concorrenza),
+            "stato_opportunita": stato,
+            "fonte": rec.get("fonte") or "",
+        })
+
+    for pa in prodotti_analizzati:
+        if pa["prodotto_id"] in opp_by_pid_count:
+            pa["num_opportunita"] = opp_by_pid_count[pa["prodotto_id"]]
+
+    state_rank = {"battuto": 0, "vicinissimo": 1, "avvicinato": 2}
+    clienti_recuperabili = []
+    for cid, entry in clients_opp_map.items():
+        entry["prodotti"].sort(key=lambda x: (state_rank.get(x["stato_opportunita"], 9), x["gap_nuovo_pct"], -x["miglioramento_eur"]))
+        lines_wa = []
+        for pr in entry["prodotti"][:10]:
+            if pr["stato_opportunita"] == "battuto":
+                diff_abs = abs(pr["gap_nuovo_eur"])
+                if diff_abs >= 0.01:
+                    lines_wa.append(f"• *{pr['nome']}*: ora *€ {pr['nostro_prezzo_nuovo']:.2f}* (risparmi rispetto ai € {pr['prezzo_cliente']:.2f} attuali)")
+                else:
+                    lines_wa.append(f"• *{pr['nome']}*: ora *€ {pr['nostro_prezzo_nuovo']:.2f}* (allo stesso prezzo dei € {pr['prezzo_cliente']:.2f})")
+            else:
+                lines_wa.append(f"• *{pr['nome']}*: sceso a *€ {pr['nostro_prezzo_nuovo']:.2f}* (era € {pr['nostro_prezzo_vecchio']:.2f}, vicino al tuo € {pr['prezzo_cliente']:.2f})")
+
+        msg_wa = (
+            f"Ciao {entry['cliente_nome']} 👋!\n"
+            f"Con l'aggiornamento del nuovo listino ho delle ottime condizioni sugli articoli che al momento prendi altrove:\n"
+            + "\n".join(lines_wa)
+            + "\n\nSe ti fa piacere possiamo inserirli già nel prossimo scarico! 🚚"
+        )
+        entry["messaggio_whatsapp"] = msg_wa
+        entry["wa_url"] = _build_wa_link(entry["whatsapp_clean"], msg_wa)
+        clienti_recuperabili.append(entry)
+
+    clienti_recuperabili.sort(
+        key=lambda x: (-x["num_battuti"], -x["num_vicinissimi"], -len(x["prodotti"]), -x["miglior_miglioramento_eur"], x["cliente_nome"])
+    )
+
+    ribassi_cnt = sum(1 for it in parsed_items if float(it.get("variazione_pct") or 0) < 0)
+    tot_opp = cnt_battuti + cnt_vicinissimi + cnt_avvicinati
+    result_payload = {
+        "ok": True,
+        "filename": filename or "Variazione Prezzi",
+        "soglia_pct": soglia,
+        "totale_prodotti_pdf": len(parsed_items),
+        "totale_ribassi": ribassi_cnt,
+        "totale_battuti": cnt_battuti,
+        "totale_vicinissimi": cnt_vicinissimi,
+        "totale_avvicinati": cnt_avvicinati,
+        "totale_opportunita": tot_opp,
+        "totale_clienti_recuperabili": len(clienti_recuperabili),
+        "prodotti_analizzati": prodotti_analizzati,
+        "clienti_recuperabili": clienti_recuperabili,
+        "clienti_potenziali_senza_prezzo": no_price_potentials[:40],
+    }
+
+    if save_history:
+        try:
+            hid = uuid.uuid4().hex[:12]
+            with _GET_DB() as conn:
+                cur = conn.cursor()
+                _ensure_variazioni_table(cur)
+                cur.execute(
+                    "INSERT INTO variazioni_prezzi_storico (id, filename, totale_prodotti, totale_opportunita, dati_json) VALUES (%s, %s, %s, %s, %s)",
+                    (hid, result_payload["filename"], len(parsed_items), tot_opp, json.dumps(result_payload, ensure_ascii=False)),
+                )
+                conn.commit()
+            result_payload["history_id"] = hid
+        except Exception as he:
+            print(f"[PriceVariation History] warning: {he}")
+
+    return result_payload
+
+
+def get_latest_price_variation_analyses(limit: int = 8) -> list:
+    if not _GET_DB:
+        return []
+    try:
+        with _GET_DB() as conn:
+            cur = conn.cursor()
+            _ensure_variazioni_table(cur)
+            conn.commit()
+            cur.execute(
+                "SELECT id, filename, totale_prodotti, totale_opportunita, creato_il FROM variazioni_prezzi_storico ORDER BY creato_il DESC LIMIT %s",
+                (int(limit),),
+            )
+            out = []
+            for r in cur.fetchall():
+                d = dict(r)
+                d["creato_il"] = str(d.get("creato_il") or "")[:16]
+                out.append(d)
+            return out
+    except Exception:
+        return []
+
+
+def get_price_variation_by_id(vid: str) -> dict | None:
+    if not _GET_DB or not vid:
+        return None
+    try:
+        with _GET_DB() as conn:
+            cur = conn.cursor()
+            _ensure_variazioni_table(cur)
+            cur.execute("SELECT id, dati_json FROM variazioni_prezzi_storico WHERE id = %s", (str(vid),))
+            r = cur.fetchone()
+            if not r:
+                return None
+            data = json.loads(r["dati_json"] or "{}")
+            data["history_id"] = r["id"]
+            return data
+    except Exception:
+        return None
+
+
+# ==============================================================================
 # ESECUTORE UNIVERSALE DI OPERAZIONI SUL GESTIONALE (CLIENTI, VISITE, ORDINI, COMPARATORE, CATALOGO)
 # ==============================================================================
 def resolve_natural_date(date_str: str) -> str:
@@ -2476,58 +3231,531 @@ def execute_universal_site_operation(op_type: str, params: dict, snapshot: dict)
 
 
 # ==============================================================================
-# MOTORE DI RISPOSTA UNIVERSALE ALLE DOMANDE SUL SITO (Q&A + STATISTICHE)
+# MOTORE DI RISPOSTA UNIVERSALE ALLE DOMANDE SUL SITO (Q&A + QUERY DB)
 # ==============================================================================
-def answer_universal_site_question(question: str, snapshot: dict) -> str:
-    """Risponde a qualsiasi domanda su fatturato, clienti, visite, giri, ordini, prodotti e comparatore."""
-    q_low = (question or "").lower()
+MESI_ITALIANI_NUM = {
+    "gennaio": 1, "gen": 1, "febbraio": 2, "feb": 2, "marzo": 3, "mar": 3,
+    "aprile": 4, "apr": 4, "maggio": 5, "mag": 5, "giugno": 6, "giu": 6,
+    "luglio": 7, "lug": 7, "agosto": 8, "ago": 8, "settembre": 9, "set": 9,
+    "ottobre": 10, "ott": 10, "novembre": 11, "nov": 11, "dicembre": 12, "dic": 12,
+}
+MESI_NOMI_IT = {
+    1: "Gennaio", 2: "Febbraio", 3: "Marzo", 4: "Aprile",
+    5: "Maggio", 6: "Giugno", 7: "Luglio", 8: "Agosto",
+    9: "Settembre", 10: "Ottobre", 11: "Novembre", 12: "Dicembre",
+}
 
-    # 1. Domande su FATTURATO / TOP CLIENTI / INCASSI
-    if any(k in q_low for k in ["fatturato", "incasso", "guadagno", "migliori clienti", "top clienti", "quanto abbiamo fatto"]):
+
+def _parse_any_date_py(raw) -> date | None:
+    if raw is None:
+        return None
+    if isinstance(raw, datetime):
+        return raw.date()
+    if isinstance(raw, date):
+        return raw
+    s = str(raw).strip()[:10]
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
+        try:
+            return datetime.strptime(s, fmt).date()
+        except Exception:
+            pass
+    return None
+
+
+def _parse_delivery_days_str(raw_val) -> str:
+    tokens = [t.strip().lower() for t in re.split(r"[,;/|\s]+", str(raw_val or "")) if t.strip()]
+    labels = []
+    for tok in tokens:
+        if tok.isdigit() and int(tok) in GIORNI_SETTIMANA:
+            labels.append(GIORNI_SETTIMANA[int(tok)])
+        else:
+            for k, v in GIORNI_DA_NOME.items():
+                if tok.startswith(k[:3]) and GIORNI_SETTIMANA.get(v):
+                    labels.append(GIORNI_SETTIMANA[v])
+                    break
+    return ", ".join(dict.fromkeys(labels)) or "Non assegnati"
+
+
+def _extract_month_year_from_text(text: str, oggi: date) -> tuple[int | None, int | None]:
+    q_low = (text or "").lower()
+    mese = None
+    anno = None
+    m_yr = re.search(r"\b(202\d)\b", q_low)
+    if m_yr:
+        anno = int(m_yr.group(1))
+    if "mese scorso" in q_low or "mese precedente" in q_low:
+        m = oggi.month - 1 or 12
+        y = oggi.year if oggi.month > 1 else oggi.year - 1
+        return m, anno or y
+    if "questo mese" in q_low or "mese corrente" in q_low:
+        return oggi.month, anno or oggi.year
+    for m_name, m_idx in MESI_ITALIANI_NUM.items():
+        if re.search(r"\b" + re.escape(m_name) + r"\b", q_low):
+            mese = m_idx
+            if anno is None:
+                anno = oggi.year if m_idx <= oggi.month else oggi.year - 1
+            break
+    return mese, anno
+
+
+def query_gestionale_info(tipo: str, params: dict, snapshot: dict, history: list = None, page_context: dict = None) -> dict:
+    """Motore universale di interrogazione read-only su tutte le tabelle del gestionale."""
+    params = params or {}
+    page_client_id = (page_context or {}).get("cliente_id")
+    oggi = _parse_any_date_py(snapshot.get("oggi")) or date.today()
+    query_txt = str(params.get("query") or params.get("testo") or "").strip()
+
+    if tipo == "cliente_completo":
+        cli_q = str(params.get("cliente_nome") or query_txt or "").strip()
+        target = _fuzzy_find_client(cli_q, snapshot["clienti"], page_client_id=page_client_id, history=history)
+        if not target:
+            return {"ok": False, "tipo": tipo, "summary_markdown": "⚠️ Non ho trovato alcun cliente corrispondente nel gestionale.", "data": {}}
+        cid = int(target["id"])
+        with _GET_DB() as conn:
+            cur = conn.cursor()
+            cur.execute("""
+                SELECT p.id AS prodotto_id, p.codice, p.nome, cat.nome AS categoria_nome,
+                       COALESCE(p.prezzo, 0) AS prezzo_catalogo,
+                       cp.lavorato, cp.potenziale, cp.prezzo_attuale, cp.prezzo_offerta
+                FROM clienti_prodotti cp
+                JOIN prodotti p ON p.id = cp.prodotto_id
+                LEFT JOIN categorie cat ON cat.id = p.categoria_id
+                WHERE cp.cliente_id = %s AND COALESCE(p.eliminato, FALSE) = FALSE
+                ORDER BY cp.lavorato DESC, cp.potenziale DESC, p.nome
+            """, (cid,))
+            cp_list = [dict(r) for r in cur.fetchall()]
+
+            cur.execute("""
+                SELECT mese, anno, SUM(COALESCE(totale, 0)) AS tot
+                FROM fatturato
+                WHERE cliente_id = %s
+                GROUP BY anno, mese
+                ORDER BY anno DESC, mese DESC
+                LIMIT 12
+            """, (cid,))
+            fat_mesi = [dict(r) for r in cur.fetchall()]
+
+            cur.execute("""
+                SELECT settimana, anno, totale, note, data_inizio, data_fine
+                FROM fatturato_settimanale
+                WHERE cliente_id = %s
+                ORDER BY anno DESC, settimana DESC, id DESC
+                LIMIT 10
+            """, (cid,))
+            fat_sett = [dict(r) for r in cur.fetchall()]
+
+            vis_cli = [v for v in snapshot["visite"] if int(v["cliente_id"]) == cid][:6]
+            comp_cli = [c for c in snapshot["comparazioni"] if c.get("cliente_id") and int(c["cliente_id"]) == cid]
+
+        lavorati = [r for r in cp_list if r.get("lavorato")]
+        non_lavorati = [r for r in cp_list if not r.get("lavorato")]
+        giro_lbl = GIORNI_SETTIMANA.get(int(target["giorno_visita_standard"]), "Non assegnato") if str(target.get("giorno_visita_standard") or "").isdigit() else "Non assegnato"
+        consegne_lbl = _parse_delivery_days_str(target.get("giorni_consegna_standard"))
+        fat_mesi_txt = ", ".join([f"**{MESI_NOMI_IT.get(int(f['mese']), f['mese'])} {f['anno']}**: € {float(f.get('tot') or 0):,.2f}" for f in fat_mesi[:6]]) or "Nessun dato mensile"
+        ord_sett_txt = ", ".join([f"Sett. {o['settimana']}/{o['anno']}: € {float(o.get('totale') or 0):,.2f}" for o in fat_sett[:5]]) or "Nessun ordine registrato"
+        lav_lines = "\n".join([
+            f"- `{p.get('codice') or 'S/C'}` **{p['nome']}** → Offerta: **€ {parse_price_value(p.get('prezzo_offerta') or p.get('prezzo_catalogo')):.2f}**"
+            + (f" (Pagava altrove: € {parse_price_value(p.get('prezzo_attuale')):.2f})" if parse_price_value(p.get("prezzo_attuale")) > 0 else "")
+            for p in lavorati[:12]
+        ]) or "- Nessun prodotto lavorato registrato."
+        pot_lines = "\n".join([
+            f"- `{p.get('codice') or 'S/C'}` **{p['nome']}** → Paga: **€ {parse_price_value(p.get('prezzo_attuale')):.2f}** | Ns listino: **€ {parse_price_value(p.get('prezzo_offerta') or p.get('prezzo_catalogo')):.2f}**"
+            for p in non_lavorati[:10]
+        ])
+        vis_lines = ", ".join([f"{v['data_visita']} ({v.get('ora_visita') or '--:--'})" for v in vis_cli[:4]]) or "Nessuna visita"
+        comp_lines = ", ".join([f"#{c['id']} (-{float(c.get('percentuale_risparmio') or 0):.1f}%, € {float(c.get('risparmio_anno') or 0):,.0f}/anno)" for c in comp_cli[:4]]) or "Nessuna comparazione"
+
+        summary = (
+            f"👤 **Scheda Completa: [{target['nome']}](/clienti/{cid})**\n"
+            f"- **Zona**: {target.get('zona') or 'N/D'} | **Tel**: `{target.get('telefono') or 'N/D'}` | **Email**: `{target.get('email') or 'N/D'}`\n"
+            f"- **Giro Visita**: {giro_lbl} ({target.get('ora_visita_standard') or '--:--'}) | **Consegne**: {consegne_lbl}\n"
+            f"- **Fatturato Totale**: **€ {float(target.get('fatturato_totale') or 0):,.2f}**\n"
+            f"- **Ultimi Mesi**: {fat_mesi_txt}\n"
+            f"- **Ultimi Ordini Settimanali**: {ord_sett_txt}\n"
+            f"- **Visite**: {vis_lines} | **Comparazioni**: {comp_lines}\n\n"
+            f"**Prodotti Lavorati ({len(lavorati)})**:\n{lav_lines}"
+            + (f"\n\n**Non Lavorati / Concorrenza ({len(non_lavorati)})**:\n{pot_lines}" if pot_lines else "")
+        )
+        return {"ok": True, "tipo": tipo, "summary_markdown": summary, "data": {"cliente": target, "lavorati_count": len(lavorati), "non_lavorati_count": len(non_lavorati), "fatturato_mesi": fat_mesi}}
+
+    if tipo == "prodotto_completo":
+        prod_q = str(params.get("prodotto_query") or query_txt or "").strip()
+        hits = _fuzzy_find_products(prod_q, snapshot["prodotti"], limit=10)
+        if not hits:
+            return {"ok": False, "tipo": tipo, "summary_markdown": f"📦 Nessun prodotto trovato a catalogo per **\"{prod_q}\"**.", "data": {}}
+        pids = [int(p["id"]) for p in hits]
+        with _GET_DB() as conn:
+            cur = conn.cursor()
+            ph = ",".join(["%s"] * len(pids))
+            cur.execute(f"""
+                SELECT cp.prodotto_id, cp.cliente_id, c.nome AS cliente_nome, c.zona,
+                       cp.lavorato, cp.potenziale, cp.prezzo_attuale, cp.prezzo_offerta
+                FROM clienti_prodotti cp
+                JOIN clienti c ON c.id = cp.cliente_id
+                WHERE cp.prodotto_id IN ({ph})
+                ORDER BY cp.lavorato DESC, c.nome
+            """, tuple(pids))
+            links = [dict(r) for r in cur.fetchall()]
+            cur.execute(f"SELECT prodotto_id, scadenza, prezzo, quantita FROM promo_scadenze_prodotti WHERE prodotto_id IN ({ph})", tuple(pids))
+            scad_map = {int(r["prodotto_id"]): dict(r) for r in cur.fetchall() if r.get("prodotto_id")}
+
+        links_by_pid = {}
+        for l in links:
+            links_by_pid.setdefault(int(l["prodotto_id"]), []).append(l)
+
+        blocks = []
+        for p in hits[:8]:
+            pid = int(p["id"])
+            p_links = links_by_pid.get(pid, [])
+            lav_cli = [x for x in p_links if x.get("lavorato")]
+            non_lav_cli = [x for x in p_links if not x.get("lavorato")]
+            sc = scad_map.get(pid)
+            sc_note = f" · ⚠️ **In Scadenza ({sc.get('scadenza')})**: € {parse_price_value(sc.get('prezzo')):.2f} (Disp. {sc.get('quantita')})" if sc else ""
+            lav_str = ", ".join([f"[{x['cliente_nome']}](/clienti/{x['cliente_id']})" + (f" (€{parse_price_value(x.get('prezzo_offerta') or x.get('prezzo_attuale')):.2f})" if parse_price_value(x.get('prezzo_offerta') or x.get('prezzo_attuale')) > 0 else "") for x in lav_cli[:8]]) or "Nessuno"
+            pot_str = ", ".join([f"[{x['cliente_nome']}](/clienti/{x['cliente_id']}) (paga €{parse_price_value(x.get('prezzo_attuale')):.2f})" for x in non_lav_cli[:6] if parse_price_value(x.get("prezzo_attuale")) > 0])
+            blocks.append(
+                f"• `{p.get('codice') or 'S/C'}` **{p['nome']}** ({p.get('categoria_nome') or 'N/D'}) — **€ {parse_price_value(p.get('prezzo')):.2f}**{sc_note}\n"
+                f"  - Lavorato da ({len(lav_cli)}): {lav_str}"
+                + (f"\n  - Concorrenza nota ({len(non_lav_cli)}): {pot_str}" if pot_str else "")
+            )
+        return {"ok": True, "tipo": tipo, "summary_markdown": f"📦 **Dettaglio Prodotti trovati ({len(hits)})**:\n" + "\n".join(blocks), "data": {"prodotti": hits[:8]}}
+
+    if tipo == "confronto_fatturato":
+        cur_m, cur_y, cur_day = oggi.month, oggi.year, oggi.day
+        prev_m = cur_m - 1 or 12
+        prev_y = cur_y if cur_m > 1 else cur_y - 1
+        prev_last_day = 28 if prev_m == 2 else (30 if prev_m in (4, 6, 9, 11) else 31)
+        prev_cutoff = min(cur_day, prev_last_day)
+
+        with _GET_DB() as conn:
+            cur = conn.cursor()
+            cur.execute("""
+                SELECT fs.cliente_id, c.nome AS cliente_nome, fs.totale, fs.data_inizio, fs.data_inserimento, fs.mese, fs.anno
+                FROM fatturato_settimanale fs
+                JOIN clienti c ON c.id = fs.cliente_id
+                WHERE fs.anno >= %s
+            """, (prev_y,))
+            fs_rows = [dict(r) for r in cur.fetchall()]
+            cur.execute("""
+                SELECT f.cliente_id, c.nome AS cliente_nome, f.mese, f.anno, f.totale
+                FROM fatturato f
+                JOIN clienti c ON c.id = f.cliente_id
+                WHERE (f.anno = %s AND f.mese = %s) OR (f.anno = %s AND f.mese = %s)
+            """, (cur_y, cur_m, prev_y, prev_m))
+            fm_rows = [dict(r) for r in cur.fetchall()]
+
+        mtd_cur = 0.0
+        mtd_prev = 0.0
+        by_cli_cur = {}
+        by_cli_prev = {}
+        for r in fs_rows:
+            tot = float(r.get("totale") or 0.0)
+            if tot <= 0:
+                continue
+            dt = _parse_any_date_py(r.get("data_inizio") or r.get("data_inserimento"))
+            if dt:
+                if dt.year == cur_y and dt.month == cur_m and dt.day <= cur_day:
+                    mtd_cur += tot
+                    by_cli_cur[r["cliente_nome"]] = by_cli_cur.get(r["cliente_nome"], 0.0) + tot
+                elif dt.year == prev_y and dt.month == prev_m and dt.day <= prev_cutoff:
+                    mtd_prev += tot
+                    by_cli_prev[r["cliente_nome"]] = by_cli_prev.get(r["cliente_nome"], 0.0) + tot
+
+        mens_cur = sum(float(r.get("totale") or 0.0) for r in fm_rows if int(r["anno"]) == cur_y and int(r["mese"]) == cur_m)
+        mens_prev = sum(float(r.get("totale") or 0.0) for r in fm_rows if int(r["anno"]) == prev_y and int(r["mese"]) == prev_m)
+        use_cur = mtd_cur if (mtd_cur > 0 or mtd_prev > 0) else mens_cur
+        use_prev = mtd_prev if (mtd_cur > 0 or mtd_prev > 0) else mens_prev
+        diff = use_cur - use_prev
+        pct = (diff / use_prev * 100.0) if use_prev > 0 else (100.0 if use_cur > 0 else 0.0)
+        segno = "+" if diff >= 0 else ""
+
+        deltas = []
+        for cname in set(by_cli_cur) | set(by_cli_prev):
+            d_c = by_cli_cur.get(cname, 0.0) - by_cli_prev.get(cname, 0.0)
+            if abs(d_c) >= 1:
+                deltas.append((d_c, cname, by_cli_cur.get(cname, 0.0), by_cli_prev.get(cname, 0.0)))
+        deltas.sort(key=lambda x: x[0])
+        in_calo = "\n".join([f"- **{n}**: € {c_v:,.2f} (era € {p_v:,.2f}, `{d_c:,.2f} €`)" for d_c, n, c_v, p_v in deltas[:5] if d_c < 0]) or "- Nessuno in calo rilevato"
+        in_crescita = "\n".join([f"- **{n}**: € {c_v:,.2f} (era € {p_v:,.2f}, `+{d_c:,.2f} €`)" for d_c, n, c_v, p_v in reversed(deltas[-5:]) if d_c > 0]) or "- Nessuna variazione positiva"
+
+        summary = (
+            f"📊 **Confronto Fatturato: {MESI_NOMI_IT[cur_m]} 1-{cur_day} vs {MESI_NOMI_IT[prev_m]} 1-{prev_cutoff}**:\n"
+            f"- **{MESI_NOMI_IT[cur_m]} (stesso periodo)**: **€ {use_cur:,.2f}**\n"
+            f"- **{MESI_NOMI_IT[prev_m]} (stesso periodo)**: **€ {use_prev:,.2f}**\n"
+            f"- **Differenza**: **{segno}€ {diff:,.2f}** (`{segno}{pct:.1f}%`)\n"
+            f"- **Totale Chiuso Mese Precedente ({MESI_NOMI_IT[prev_m]})**: € {mens_prev:,.2f}\n\n"
+            f"📈 **In Crescita**:\n{in_crescita}\n\n📉 **In Calo da Recuperare**:\n{in_calo}"
+        )
+        return {"ok": True, "tipo": tipo, "summary_markdown": summary, "data": {"cur": use_cur, "prev": use_prev, "diff": round(diff, 2), "pct": round(pct, 1)}}
+
+    if tipo == "fatturato_periodo":
+        mese_req, anno_req = _extract_month_year_from_text(query_txt, oggi)
+        cli_filter = _fuzzy_find_client(params.get("cliente_nome") or query_txt, snapshot["clienti"], page_client_id=page_client_id, history=history)
+        if mese_req:
+            with _GET_DB() as conn:
+                cur = conn.cursor()
+                q_sql = """
+                    SELECT f.cliente_id, c.nome AS cliente_nome, c.zona, SUM(COALESCE(f.totale, 0)) AS tot
+                    FROM fatturato f
+                    JOIN clienti c ON c.id = f.cliente_id
+                    WHERE f.mese = %s AND f.anno = %s
+                """
+                q_args = [mese_req, anno_req or oggi.year]
+                if cli_filter and any(w in (cli_filter["nome"].lower()) for w in re.findall(r"[a-zA-ZÀ-ÿ]{3,}", query_txt.lower())):
+                    q_sql += " AND f.cliente_id = %s"
+                    q_args.append(int(cli_filter["id"]))
+                q_sql += " GROUP BY f.cliente_id, c.nome, c.zona ORDER BY tot DESC"
+                cur.execute(q_sql, tuple(q_args))
+                rows = [dict(r) for r in cur.fetchall()]
+            tot_m = sum(float(r.get("tot") or 0.0) for r in rows)
+            r_lines = "\n".join([f"- **[{r['cliente_nome']}](/clienti/{r['cliente_id']})** ({r.get('zona') or 'N/D'}): **€ {float(r.get('tot') or 0):,.2f}**" for r in rows[:15] if float(r.get("tot") or 0) > 0]) or "- Nessun fatturato registrato in questo mese."
+            return {
+                "ok": True,
+                "tipo": tipo,
+                "summary_markdown": f"💶 **Fatturato {MESI_NOMI_IT.get(mese_req, mese_req)} {anno_req or oggi.year}**: **€ {tot_m:,.2f}**\n\n{r_lines}",
+                "data": {"mese": mese_req, "anno": anno_req, "totale": round(tot_m, 2), "dettaglio": rows[:15]},
+            }
         tot_generale = sum(float(c.get("fatturato_totale") or 0) for c in snapshot["clienti"])
-        top_clienti = sorted(snapshot["clienti"], key=lambda x: float(x.get("fatturato_totale") or 0), reverse=True)[:8]
-        top_lines = "\n".join([
-            f"- **{c['nome']}** ({c.get('zona') or 'N/D'}): **€ {float(c.get('fatturato_totale') or 0):,.2f}**"
-            for c in top_clienti if float(c.get("fatturato_totale") or 0) > 0
-        ]) or "- Nessun fatturato registrato finora."
-        return (
-            f"📊 **Riepilogo Fatturato Gestionale**:\n"
-            f"- **Fatturato Totale Complessivo**: **€ {tot_generale:,.2f}** su **{len(snapshot['clienti'])} clienti**\n\n"
-            f"🏆 **Top Clienti per Fatturato**:\n{top_lines}"
-        )
+        top_clienti = sorted(snapshot["clienti"], key=lambda x: float(x.get("fatturato_totale") or 0), reverse=True)[:10]
+        top_lines = "\n".join([f"- **[{c['nome']}](/clienti/{c['id']})** ({c.get('zona') or 'N/D'}): **€ {float(c.get('fatturato_totale') or 0):,.2f}**" for c in top_clienti if float(c.get("fatturato_totale") or 0) > 0]) or "- Nessun fatturato registrato."
+        tot_sett = sum(float(o.get("totale") or 0) for o in snapshot["ordini_settimana"])
+        return {
+            "ok": True,
+            "tipo": tipo,
+            "summary_markdown": f"📊 **Riepilogo Fatturato Gestionale**:\n- **Fatturato Totale Complessivo**: **€ {tot_generale:,.2f}** su **{len(snapshot['clienti'])} clienti**\n- **Ordini Settimana #{snapshot['settimana_corrente']}**: **€ {tot_sett:,.2f}**\n\n🏆 **Top Clienti per Fatturato**:\n{top_lines}",
+            "data": {"totale_generale": round(tot_generale, 2), "totale_settimana": round(tot_sett, 2)},
+        }
 
-    # 2. Domande su VISITE / GIRO VISITE / APPUNTAMENTI
-    if any(k in q_low for k in ["visit", "giro", "appuntament", "chi devo vedere", "programma"]):
-        for g_name, g_num in GIORNI_DA_NOME.items():
-            if g_name in q_low and len(g_name) >= 3:
-                cli_g = [c for c in snapshot["clienti"] if str(c.get("giorno_visita_standard") or "") == str(g_num)]
-                lines = "\n".join([
-                    f"- **{c['nome']}** ({c.get('zona') or 'Zona N/D'}) — Ore: `{c.get('ora_visita_standard') or 'N/D'}`"
-                    for c in cli_g
-                ]) or "- Nessun cliente assegnato a questo giorno."
-                return f"🗓️ **Giro Visite del {GIORNI_SETTIMANA.get(g_num, g_name.title())}** ({len(cli_g)} clienti):\n{lines}"
+    if tipo == "consegne_e_giri":
+        q_low = query_txt.lower()
+        target_dt = oggi + timedelta(days=1) if "domani" in q_low else oggi
+        target_db_dow = None
+        for g_k, g_num in GIORNI_DA_NOME.items():
+            if len(g_k) >= 3 and re.search(r"\b" + re.escape(g_k), q_low):
+                target_db_dow = g_num
+                break
+        if target_db_dow is None:
+            # Python weekday Mon=0..Sun=6 -> DB Sun=0, Mon=1..Sat=6
+            target_db_dow = (target_dt.weekday() + 1) % 7
+        giorno_lbl = GIORNI_SETTIMANA.get(target_db_dow, "Giorno")
 
-        vis_oggi = [v for v in snapshot["visite"] if v.get("data_visita") == snapshot["oggi"]]
-        vis_rec = snapshot["visite"][:8]
+        consegne_cli = []
+        visite_cli = []
+        for c in snapshot["clienti"]:
+            raw_dc = str(c.get("giorni_consegna_standard") or "").strip().lower()
+            dc_toks = [t for t in re.split(r"[,;/|\s]+", raw_dc) if t]
+            has_delivery = str(target_db_dow) in dc_toks or any(k in raw_dc for k, v in GIORNI_DA_NOME.items() if v == target_db_dow and len(k) >= 3)
+            if has_delivery:
+                consegne_cli.append(c)
+            if str(c.get("giorno_visita_standard") or "") == str(target_db_dow):
+                visite_cli.append(c)
+
+        c_lines = "\n".join([f"- **[{c['nome']}](/clienti/{c['id']})** ({c.get('zona') or 'Zona N/D'}) · Tel: `{c.get('telefono') or 'N/D'}`" for c in consegne_cli]) or "- Nessuna consegna standard prevista."
+        v_lines = "\n".join([f"- **[{c['nome']}](/clienti/{c['id']})** ({c.get('zona') or 'N/D'}) — Ore: `{c.get('ora_visita_standard') or 'N/D'}`" for c in visite_cli]) or "- Nessun cliente assegnato al giro."
+        return {
+            "ok": True,
+            "tipo": tipo,
+            "summary_markdown": f"🚚 **Consegne & Giro Visite di {giorno_lbl}**:\n\n**📦 Consegne / Scarichi ({len(consegne_cli)})**:\n{c_lines}\n\n**🗓️ Giro Visite Standard ({len(visite_cli)})**:\n{v_lines}",
+            "data": {"giorno": giorno_lbl, "consegne": len(consegne_cli), "visite_giro": len(visite_cli)},
+        }
+
+    if tipo == "visite":
+        q_low = query_txt.lower()
+        target_str = resolve_natural_date(q_low) if any(k in q_low for k in ("oggi", "domani", "ieri", "luned", "marted", "mercoled", "gioved", "venerd", "sabat")) else None
+        vis_list = [v for v in snapshot["visite"] if v.get("data_visita") == target_str] if target_str else snapshot["visite"][:15]
         lines = "\n".join([
-            f"- **{v['data_visita']}** ore `{v.get('ora_visita') or '--:--'}` → **{v['cliente_nome']}** ({'✅ Completata' if v.get('completata') else '⏳ Da fare'})"
-            for v in (vis_oggi or vis_rec)
-        ]) or "- Nessuna visita registrata in calendario."
-        return (
-            f"📅 **Situazione Visite Commerciali** (Oggi `{snapshot['oggi']}`: **{len(vis_oggi)} visite**):\n{lines}\n\n"
-            "💡 *Puoi dirmi ad esempio: \"Pianifica una visita per Blu Mare domani alle 15:00\" oppure \"Metti Leonardo nel giro del Martedì\".*"
-        )
+            f"- **{v['data_visita']}** `{v.get('ora_visita') or '--:--'}` → **[{v['cliente_nome']}](/clienti/{v['cliente_id']})** ({'✅ Completata' if v.get('completata') else '⏳ Da fare'})"
+            for v in vis_list
+        ]) or "- Nessuna visita trovata per questo periodo."
+        return {"ok": True, "tipo": tipo, "summary_markdown": f"📅 **Visite Commerciali** ({len(vis_list)}):\n{lines}", "data": {"visite": vis_list}}
 
-    # 3. Domande su ORDINI SETTIMANALI / CHI DEVE ORDINARE
-    if any(k in q_low for k in ["ordin", "scarich", "consegn", "chi manca"]):
+    if tipo == "scadenze":
+        with _GET_DB() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT codice, nome, prezzo, um, scadenza, quantita FROM promo_scadenze_prodotti ORDER BY id DESC LIMIT 40")
+            sc_rows = [dict(r) for r in cur.fetchall()]
+        if not sc_rows:
+            return {"ok": True, "tipo": tipo, "summary_markdown": "⏳ Non ci sono prodotti in scadenza salvati al momento. Puoi caricarli nella sezione [Listini → Scadenze](/listini?tab=scadenze).", "data": {"scadenze": []}}
+        lines = "\n".join([
+            f"- `{r.get('codice') or 'S/C'}` **{r['nome']}** — € {parse_price_value(r.get('prezzo')):.2f}/{r.get('um') or 'PZ'} · Scad: `{r.get('scadenza') or 'N/D'}` · Disp: `{r.get('quantita') or 'Lim.'}`"
+            for r in sc_rows[:20]
+        ])
+        return {"ok": True, "tipo": tipo, "summary_markdown": f"⏳ **Lista Scadenze Salvate ({len(sc_rows)})** — [Apri & Crea Volantino 4×4](/listini?tab=scadenze):\n{lines}", "data": {"scadenze": sc_rows[:20]}}
+
+    if tipo == "volantini":
+        items_v = []
+        with _GET_DB() as conn:
+            cur = conn.cursor()
+            for v_tbl in ("volantino_beta", "volantini_beta"):
+                try:
+                    cur.execute(f"SELECT id, nome, tipo, creato_il FROM {v_tbl} ORDER BY id DESC LIMIT 20")
+                    for r in cur.fetchall():
+                        items_v.append({"id": r["id"], "nome": r["nome"], "tipo": r.get("tipo") or "volantino", "url": f"/beta-volantino/{r['id']}", "creato_il": str(r.get("creato_il") or "")[:10]})
+                    break
+                except Exception:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+            try:
+                cur.execute("SELECT id, titolo, stile, creato_il FROM volantini_3_ai ORDER BY id DESC LIMIT 10")
+                for r in cur.fetchall():
+                    items_v.append({"id": r["id"], "nome": f"{r['titolo']} (3.0 AI)", "tipo": "ai3", "url": f"/volantini-3?id={r['id']}", "creato_il": str(r.get("creato_il") or "")[:10]})
+            except Exception:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+        lines = "\n".join([f"- **{v['nome']}** (`{v['tipo']}`) — [Apri Editor]({v['url']})" for v in items_v[:15]]) or "- Nessun volantino salvato."
+        return {"ok": True, "tipo": tipo, "summary_markdown": f"🎨 **Volantini Salvati ({len(items_v)})**:\n{lines}", "data": {"volantini": items_v[:15]}}
+
+    if tipo == "comparatori":
+        comp_list = snapshot.get("comparazioni") or []
+        c_lines = "\n".join([
+            f"- **#{c['id']} {c.get('titolo') or 'Proposta'}** ({c.get('cliente_nome') or 'Cliente'}) → Risparmio: **€ {float(c.get('risparmio_anno') or 0):,.2f}/anno** (`-{float(c.get('percentuale_risparmio') or 0):.1f}%`) — [Apri](/comparatore?id={c['id']})"
+            for c in comp_list[:15]
+        ]) or "- Nessun preventivo salvato nel comparatore."
+        return {"ok": True, "tipo": tipo, "summary_markdown": f"⚖️ **Preventivi nel Comparatore Offerte ({len(comp_list)})**:\n{c_lines}", "data": {"comparazioni": comp_list[:15]}}
+
+    if tipo == "clienti_per_zona":
+        q_low = query_txt.lower()
+        matched_zone = next((z for z in snapshot.get("zone") or [] if z.lower() in q_low), "")
+        if matched_zone:
+            cli_z = [c for c in snapshot["clienti"] if (c.get("zona") or "").lower() == matched_zone.lower()]
+            lines = "\n".join([f"- **[{c['nome']}](/clienti/{c['id']})** · Tel: `{c.get('telefono') or 'N/D'}` · Fatturato: € {float(c.get('fatturato_totale') or 0):,.2f}" for c in cli_z])
+            return {"ok": True, "tipo": tipo, "summary_markdown": f"📍 **Clienti Zona {matched_zone} ({len(cli_z)})**:\n{lines}", "data": {"zona": matched_zone, "clienti": cli_z}}
+        by_z = {}
+        for c in snapshot["clienti"]:
+            z = (c.get("zona") or "Senza Zona").strip()
+            by_z.setdefault(z, []).append(c)
+        lines = "\n".join([f"- **{z}**: {len(cs)} clienti (Totale fatturato € {sum(float(x.get('fatturato_totale') or 0) for x in cs):,.2f})" for z, cs in sorted(by_z.items())])
+        return {"ok": True, "tipo": tipo, "summary_markdown": f"🗺️ **Riepilogo Clienti per Zona ({len(by_z)} zone)**:\n{lines}", "data": {"zone": list(by_z.keys())}}
+
+    if tipo == "clienti_concorrenza_prezzo":
+        with _GET_DB() as conn:
+            cur = conn.cursor()
+            cur.execute("""
+                SELECT c.id AS cliente_id, c.nome AS cliente_nome, p.codice, p.nome AS prodotto_nome,
+                       cp.prezzo_attuale, COALESCE(NULLIF(cp.prezzo_offerta, 0), p.prezzo, 0) AS nostro_prezzo
+                FROM clienti_prodotti cp
+                JOIN clienti c ON c.id = cp.cliente_id
+                JOIN prodotti p ON p.id = cp.prodotto_id
+                WHERE COALESCE(cp.lavorato, 0) = 0 AND COALESCE(cp.prezzo_attuale, 0) > 0 AND COALESCE(p.eliminato, FALSE) = FALSE
+                ORDER BY c.nome, p.nome
+                LIMIT 35
+            """)
+            rows = [dict(r) for r in cur.fetchall()]
+        lines = "\n".join([
+            f"- **[{r['cliente_nome']}](/clienti/{r['cliente_id']})** — `{r.get('codice') or 'S/C'}` **{r['prodotto_nome']}**: paga **€ {float(r['prezzo_attuale']):.2f}** vs ns **€ {float(r['nostro_prezzo']):.2f}**"
+            for r in rows[:20]
+        ]) or "- Nessun prezzo concorrenza registrato sui prodotti non lavorati."
+        return {
+            "ok": True,
+            "tipo": tipo,
+            "summary_markdown": f"📉 **Clienti Non Lavorati con Prezzo Concorrenza Noto ({len(rows)})**\nPuoi caricare un PDF variazioni nella sezione [Listini → Variazione Prezzi](/listini?tab=variazioni):\n{lines}",
+            "data": {"rows": rows[:20]},
+        }
+
+    if tipo == "statistiche_generali":
+        q_low = query_txt.lower()
+        prods = snapshot["prodotti"]
+        if any(k in q_low for k in ("più costoso", "piu costoso", "più caro", "piu caro", "prezzo massimo", "costano di più")):
+            top_p = sorted([p for p in prods if parse_price_value(p.get("prezzo")) > 0], key=lambda x: -parse_price_value(x.get("prezzo")))[:10]
+            lines = "\n".join([f"- `{p.get('codice') or 'S/C'}` **{p['nome']}** ({p.get('categoria_nome') or 'N/D'}) — **€ {parse_price_value(p.get('prezzo')):.2f}**" for p in top_p])
+            return {"ok": True, "tipo": tipo, "summary_markdown": f"💎 **Prodotti più Costosi a Catalogo**:\n{lines}", "data": {"prodotti": top_p}}
+        if any(k in q_low for k in ("meno caro", "più economico", "piu economico", "costa meno", "prezzo minimo")):
+            low_p = sorted([p for p in prods if parse_price_value(p.get("prezzo")) > 0], key=lambda x: parse_price_value(x.get("prezzo")))[:10]
+            lines = "\n".join([f"- `{p.get('codice') or 'S/C'}` **{p['nome']}** ({p.get('categoria_nome') or 'N/D'}) — **€ {parse_price_value(p.get('prezzo')):.2f}**" for p in low_p])
+            return {"ok": True, "tipo": tipo, "summary_markdown": f"🏷️ **Prodotti più Economici a Catalogo**:\n{lines}", "data": {"prodotti": low_p}}
+        tot_fat = sum(float(c.get("fatturato_totale") or 0) for c in snapshot["clienti"])
+        tot_sett = sum(float(o.get("totale") or 0) for o in snapshot["ordini_settimana"])
+        return {
+            "ok": True,
+            "tipo": tipo,
+            "summary_markdown": (
+                f"📋 **Quadro Completo del Gestionale HoReCa**:\n"
+                f"- 👥 **Clienti**: **{len(snapshot['clienti'])}** in **{len(snapshot.get('zone') or [])}** zone\n"
+                f"- 📦 **Prodotti a catalogo**: **{len(prods)}** ({len(snapshot['prodotti_senza_categoria'])} senza categoria) in **{len(snapshot['categorie'])}** categorie\n"
+                f"- 💶 **Fatturato Totale**: **€ {tot_fat:,.2f}** · **Ordini Settimana #{snapshot['settimana_corrente']}**: **€ {tot_sett:,.2f}**\n"
+                f"- ⏳ **Prodotti in scadenza**: **{snapshot.get('scadenze_count', 0)}** · 🎨 **Volantini**: **{snapshot.get('volantini_count', 0)}** · ⚖️ **Comparatori**: **{len(snapshot['comparazioni'])}**"
+            ),
+            "data": {"totale_clienti": len(snapshot["clienti"]), "totale_prodotti": len(prods), "fatturato_totale": round(tot_fat, 2)},
+        }
+
+    # ricerca_libera (default universale su tutto il gestionale)
+    kws = [w for w in re.findall(r"[a-zA-ZÀ-ÿ0-9]{3,}", query_txt.lower()) if w not in _CLIENT_NOISE_WORDS]
+    cli_hits = [c for c in snapshot["clienti"] if any(k in (c.get("nome") or "").lower() or k in (c.get("zona") or "").lower() or k in (c.get("telefono") or "").lower() for k in kws)][:8]
+    prod_hits = _fuzzy_find_products(query_txt, snapshot["prodotti"], limit=8)
+    pdf_ord_hits = []
+    if kws:
+        try:
+            like_pat = f"%{kws[0]}%"
+            with _GET_DB() as conn:
+                cur = conn.cursor()
+                cur.execute("""
+                    SELECT a.codice_pdf, a.nome_pdf, a.prezzo_pdf, a.quantita, c.id AS cliente_id, c.nome AS cliente_nome
+                    FROM acquisti_settimanali_dettaglio a
+                    JOIN clienti c ON c.id = a.cliente_id
+                    WHERE LOWER(COALESCE(a.nome_pdf, '')) LIKE %s OR LOWER(COALESCE(a.codice_pdf, '')) LIKE %s
+                    ORDER BY a.id DESC LIMIT 8
+                """, (like_pat, like_pat))
+                pdf_ord_hits = [dict(r) for r in cur.fetchall()]
+        except Exception:
+            pass
+
+    if cli_hits or prod_hits or pdf_ord_hits:
+        parts = [f"🔎 **Risultati trovati nel gestionale per «{query_txt}»**:"]
+        if cli_hits:
+            parts.append("**👥 Clienti**:\n" + "\n".join([f"- **[{c['nome']}](/clienti/{c['id']})** ({c.get('zona') or 'N/D'}) — Tel `{c.get('telefono') or 'N/D'}`" for c in cli_hits]))
+        if prod_hits:
+            parts.append("**📦 Prodotti**:\n" + "\n".join([f"- `{p.get('codice') or 'S/C'}` **{p['nome']}** ({p.get('categoria_nome') or 'N/D'}) — **€ {parse_price_value(p.get('prezzo')):.2f}**" for p in prod_hits]))
+        if pdf_ord_hits:
+            parts.append("**📥 Negli Ordini PDF**:\n" + "\n".join([f"- **{o['nome_pdf']}** (€ {parse_price_value(o.get('prezzo_pdf')):.2f}) → [{o['cliente_nome']}](/clienti/{o['cliente_id']})" for o in pdf_ord_hits]))
+        return {"ok": True, "tipo": "ricerca_libera", "summary_markdown": "\n\n".join(parts), "data": {"clienti": len(cli_hits), "prodotti": len(prod_hits), "ordini": len(pdf_ord_hits)}}
+
+    return query_gestionale_info("statistiche_generali", params, snapshot, history=history, page_context=page_context)
+
+
+def answer_universal_site_question(question: str, snapshot: dict, history: list = None, page_context: dict = None) -> str:
+    """Risponde a qualsiasi domanda su clienti, fatturato, confronti, consegne, visite, prodotti, scadenze, volantini, listini e concorrenza."""
+    q = (question or "").strip()
+    q_low = q.lower()
+    page_client_id = (page_context or {}).get("cliente_id")
+
+    # 1. Prezzi concorrenza / "chi paga meno"
+    if any(k in q_low for k in ("pagano meno", "paga meno", "concorrenz", "prezzo attuale", "avvicin", "variazion")):
+        return query_gestionale_info("clienti_concorrenza_prezzo", {"query": q}, snapshot, history=history, page_context=page_context)["summary_markdown"]
+
+    # 2. Confronto fatturato vs mese precedente
+    if any(k in q_low for k in ("mese scorso", "mese precedente", "stesso periodo", "rispetto al mese", "andamento fatturato", "confronto fatturato")):
+        return query_gestionale_info("confronto_fatturato", {"query": q}, snapshot, history=history, page_context=page_context)["summary_markdown"]
+
+    # 3. Domanda mirata a un cliente specifico (anche via cognome/nome parziale o history)
+    cli_hit = _fuzzy_find_client(q, snapshot["clienti"], page_client_id=page_client_id, history=history)
+    if cli_hit and not any(k in q_low for k in ("elenco clienti", "lista clienti", "tutti i clienti", "top clienti", "migliori clienti")):
+        return query_gestionale_info("cliente_completo", {"cliente_nome": cli_hit["nome"], "query": q}, snapshot, history=history, page_context=page_context)["summary_markdown"]
+
+    # 4. Fatturato / top clienti / mese specifico
+    if any(k in q_low for k in ("fatturat", "incass", "migliori clienti", "top clienti", "quanto abbiamo fatto", "vendite")) or any(
+        re.search(r"\b" + re.escape(m) + r"\b", q_low) for m in MESI_ITALIANI_NUM
+    ):
+        return query_gestionale_info("fatturato_periodo", {"query": q}, snapshot, history=history, page_context=page_context)["summary_markdown"]
+
+    # 5. Consegne & giri
+    if any(k in q_low for k in ("consegn", "scaric", "giro", "chi ordina domani", "domani ordina")):
+        return query_gestionale_info("consegne_e_giri", {"query": q}, snapshot, history=history, page_context=page_context)["summary_markdown"]
+
+    # 6. Visite
+    if any(k in q_low for k in ("visit", "appuntament", "chi devo vedere", "programma")):
+        return query_gestionale_info("visite", {"query": q}, snapshot, history=history, page_context=page_context)["summary_markdown"]
+
+    # 7. Ordini settimana / chi manca
+    if any(k in q_low for k in ("ordin", "chi manca")):
         ordinati_ids = {o["cliente_id"] for o in snapshot["ordini_settimana"] if float(o.get("totale") or 0) > 0}
         tot_sett = sum(float(o.get("totale") or 0) for o in snapshot["ordini_settimana"])
         mancanti = [c for c in snapshot["clienti"] if c["id"] not in ordinati_ids][:12]
-        ord_lines = "\n".join([
-            f"- **{o['cliente_nome']}**: **€ {float(o.get('totale') or 0):,.2f}**"
-            for o in snapshot["ordini_settimana"] if float(o.get("totale") or 0) > 0
-        ]) or "- Nessun ordine registrato per questa settimana."
-        manc_lines = ", ".join([f"**{c['nome']}**" for c in mancanti]) or "Nessuno"
+        ord_lines = "\n".join([f"- **[{o['cliente_nome']}](/clienti/{o['cliente_id']})**: **€ {float(o.get('totale') or 0):,.2f}**" for o in snapshot["ordini_settimana"] if float(o.get("totale") or 0) > 0]) or "- Nessun ordine registrato per questa settimana."
+        manc_lines = ", ".join([f"**[{c['nome']}](/clienti/{c['id']})**" for c in mancanti]) or "Nessuno"
         return (
             f"🚚 **Ordini Settimana #{snapshot['settimana_corrente']}** ({snapshot['lunedi_corrente']} → {snapshot['domenica_corrente']}):\n"
             f"- **Totale Confermato**: **€ {tot_sett:,.2f}** ({len(ordinati_ids)} clienti hanno ordinato)\n"
@@ -2535,78 +3763,37 @@ def answer_universal_site_question(question: str, snapshot: dict) -> str:
             f"⏳ **Clienti che non hanno ancora ordinato**: {manc_lines}"
         )
 
-    # 4. Domande su PREVENTIVI / COMPARATORE OFFERTE
-    if any(k in q_low for k in ["preventiv", "comparat", "propost"]):
-        comp_list = snapshot.get("comparazioni") or []
-        c_lines = "\n".join([
-            f"- **#{c['id']} {c.get('titolo') or 'Proposta'}** ({c.get('cliente_nome') or 'Cliente'}) → Risparmio: **€ {float(c.get('risparmio_anno') or 0):,.2f}/anno** (`-{float(c.get('percentuale_risparmio') or 0):.1f}%`) — [Apri](/comparatore?id={c['id']})"
-            for c in comp_list[:10]
-        ]) or "- Nessun preventivo salvato nel comparatore."
-        return f"⚖️ **Preventivi nel Comparatore Offerte ({len(comp_list)})**:\n{c_lines}"
+    # 8. Scadenze, Volantini, Comparatori
+    if "scadenz" in q_low:
+        return query_gestionale_info("scadenze", {"query": q}, snapshot, history=history, page_context=page_context)["summary_markdown"]
+    if any(k in q_low for k in ("volantin", "locandin", "promo pesce", "promo mensil")):
+        return query_gestionale_info("volantini", {"query": q}, snapshot, history=history, page_context=page_context)["summary_markdown"]
+    if any(k in q_low for k in ("preventiv", "comparat", "propost", "risparm")):
+        return query_gestionale_info("comparatori", {"query": q}, snapshot, history=history, page_context=page_context)["summary_markdown"]
 
-    # 5. Domande su uno specifico CLIENTE
-    for c in snapshot["clienti"]:
-        if c["nome"].lower() in q_low:
-            with _GET_DB() as conn:
-                cur = conn.cursor()
-                cur.execute("""
-                    SELECT p.codice, p.nome, cp.prezzo_attuale, cp.prezzo_offerta, cp.lavorato
-                    FROM clienti_prodotti cp
-                    JOIN prodotti p ON p.id = cp.prodotto_id
-                    WHERE cp.cliente_id = %s AND COALESCE(p.eliminato, FALSE) = FALSE
-                    ORDER BY cp.lavorato DESC, p.nome
-                """, (c["id"],))
-                prods = [dict(r) for r in cur.fetchall()]
-            p_lines = "\n".join([
-                f"- `{p.get('codice') or 'S/C'}` **{p['nome']}** → **€ {parse_price_value(p.get('prezzo_attuale')):.2f}**"
-                for p in prods[:15]
-            ]) or "- Nessun prodotto ancora associato."
-            giro_lbl = GIORNI_SETTIMANA.get(int(c["giorno_visita_standard"]), "Non assegnato") if str(c.get("giorno_visita_standard") or "").isdigit() else "Non assegnato"
-            return (
-                f"👤 **Scheda Cliente: {c['nome']}**\n"
-                f"- **Zona**: {c.get('zona') or 'N/D'} | **Tel**: {c.get('telefono') or 'N/D'}\n"
-                f"- **Fatturato Totale**: **€ {float(c.get('fatturato_totale') or 0):,.2f}**\n"
-                f"- **Giro Visita**: {giro_lbl} ({c.get('ora_visita_standard') or 'orario N/D'})\n"
-                f"- **Prodotti lavorati ({len(prods)})**:\n{p_lines}"
-            )
+    # 9. Zone
+    if "zona" in q_low or "zone" in q_low or any(z.lower() in q_low for z in snapshot.get("zone") or []):
+        return query_gestionale_info("clienti_per_zona", {"query": q}, snapshot, history=history, page_context=page_context)["summary_markdown"]
 
-    # 6. Domande su PRODOTTI / PREZZO DI UN PRODOTTO / CATEGORIE
-    for p in snapshot["prodotti"]:
-        p_nom_l = (p.get("nome") or "").lower()
-        if len(p_nom_l) >= 4 and p_nom_l in q_low:
-            return (
-                f"📦 **Prodotto a Catalogo: {p['nome']}**\n"
-                f"- **Codice**: `{p.get('codice') or 'S/C'}`\n"
-                f"- **Categoria**: **{p.get('categoria_nome') or 'Senza Categoria'}**\n"
-                f"- **Prezzo di Listino**: **€ {parse_price_value(p.get('prezzo')):.2f}**"
-            )
-
+    # 10. Categorie / Prodotti / Prezzi
     for cat in snapshot["categorie_nomi"]:
         if cat.lower() in q_low:
             prods_c = [p for p in snapshot["prodotti"] if (p.get("categoria_nome") or "").lower() == cat.lower()]
-            lines_c = "\n".join([
-                f"- `{p.get('codice') or 'S/C'}` **{p['nome']}** — **€ {parse_price_value(p.get('prezzo')):.2f}**"
-                for p in prods_c[:20]
-            ]) or "- Nessun prodotto in questa categoria."
+            lines_c = "\n".join([f"- `{p.get('codice') or 'S/C'}` **{p['nome']}** — **€ {parse_price_value(p.get('prezzo')):.2f}**" for p in prods_c[:20]]) or "- Nessun prodotto in questa categoria."
             return f"🏷️ **Categoria {cat}** (**{len(prods_c)} prodotti**):\n{lines_c}"
 
-    if any(k in q_low for k in ["elenco clienti", "lista clienti", "quali clienti", "tutti i clienti"]):
-        c_lines = "\n".join([
-            f"- **{c['nome']}** ({c.get('zona') or 'Zona N/D'}) — Fatturato: **€ {float(c.get('fatturato_totale') or 0):,.2f}**"
-            for c in snapshot["clienti"][:25]
-        ])
+    if any(k in q_low for k in ("più costoso", "piu costoso", "più caro", "piu caro", "meno caro", "più economico", "piu economico", "costa meno", "statistich")):
+        return query_gestionale_info("statistiche_generali", {"query": q}, snapshot, history=history, page_context=page_context)["summary_markdown"]
+
+    prod_hits = _fuzzy_find_products(q, snapshot["prodotti"], limit=6)
+    if prod_hits:
+        return query_gestionale_info("prodotto_completo", {"prodotto_query": q}, snapshot, history=history, page_context=page_context)["summary_markdown"]
+
+    if any(k in q_low for k in ("elenco clienti", "lista clienti", "quali clienti", "tutti i clienti")):
+        c_lines = "\n".join([f"- **[{c['nome']}](/clienti/{c['id']})** ({c.get('zona') or 'Zona N/D'}) — Fatturato: **€ {float(c.get('fatturato_totale') or 0):,.2f}**" for c in snapshot["clienti"][:25]])
         return f"👥 **Elenco Clienti in Anagrafica ({len(snapshot['clienti'])})**:\n{c_lines}"
 
-    # 7. Panoramica generale del sito
-    return (
-        f"📋 **Stato Attuale del tuo Gestionale HoReCa**:\n"
-        f"- 👥 **Clienti in anagrafica**: **{len(snapshot['clienti'])}**\n"
-        f"- 📦 **Prodotti a catalogo**: **{len(snapshot['prodotti'])}** (di cui **{len(snapshot['prodotti_senza_categoria'])}** senza categoria)\n"
-        f"- 🏷️ **Categorie**: **{len(snapshot['categorie'])}** ({', '.join(snapshot['categorie_nomi'])})\n"
-        f"- ⚖️ **Preventivi Comparatore salvati**: **{len(snapshot['comparazioni'])}**\n\n"
-        "Scrivimi pure qualsiasi cosa vuoi **sapere** (es. *\"Quanto abbiamo fatturato?\"*, *\"Chi lavora il Polpo?\"*, *\"Qual è il giro del Martedì?\"*) "
-        "oppure qualsiasi cosa vuoi **farmi sistemare in automatico** (es. *\"Pianifica una visita per Blu Mare domani alle 15\"*, *\"Sposta Leonardo al giro di Giovedì\"*, *\"Aumenta del 5% i prezzi di Carne Fresca\"*, *\"Crea un preventivo nel comparatore per Blu Mare\"*)!"
-    )
+    return query_gestionale_info("ricerca_libera", {"query": q}, snapshot, history=history, page_context=page_context)["summary_markdown"]
 
 
 # ==============================================================================
@@ -2911,16 +4098,81 @@ OPENAI_TOOLS = [
                 "properties": {}
             }
         }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "query_gestionale_info",
+            "description": "Interroga qualsiasi dato dal database del gestionale per rispondere a domande su clienti, fatturato mensile o annuale, confronto vs mese precedente, consegne, visite, prodotti, prezzi concorrenza, scadenze, volantini, comparatori, zone o ricerca libera.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tipo": {
+                        "type": "string",
+                        "enum": [
+                            "cliente_completo",
+                            "prodotto_completo",
+                            "fatturato_periodo",
+                            "confronto_fatturato",
+                            "consegne_e_giri",
+                            "visite",
+                            "scadenze",
+                            "volantini",
+                            "comparatori",
+                            "clienti_per_zona",
+                            "clienti_concorrenza_prezzo",
+                            "statistiche_generali",
+                            "ricerca_libera"
+                        ]
+                    },
+                    "cliente_nome": {"type": "string"},
+                    "prodotto_query": {"type": "string"},
+                    "query": {"type": "string", "description": "Domanda o parola chiave completa dell'utente."}
+                },
+                "required": ["tipo"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "analyze_price_variations",
+            "description": "Analizza una lista o PDF di variazioni prezzi (con percentuali es. -10%) e confronta i nuovi prezzi con i clienti che non comprano il prodotto perché pagano meno altrove.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "raw_text": {"type": "string"},
+                    "soglia_pct": {"type": "number", "description": "Soglia percentuale massima per considerare il prezzo molto vicino (default 10)."}
+                }
+            }
+        }
     }
 ]
 
 
-def call_openai_agent(user_message: str, page_context: dict, snapshot: dict, uploaded_products: list, uploaded_raw_text: str):
+def _sanitize_chat_history(history: list = None) -> list:
+    cleaned = []
+    if not isinstance(history, list):
+        return cleaned
+    for turn in history[-8:]:
+        if not isinstance(turn, dict):
+            continue
+        role = str(turn.get("role") or "").strip().lower()
+        if role not in ("user", "assistant"):
+            continue
+        content = str(turn.get("content") or "").strip()
+        if content:
+            cleaned.append({"role": role, "content": content[:1200]})
+    return cleaned
+
+
+def call_openai_agent(user_message: str, page_context: dict, snapshot: dict, uploaded_products: list, uploaded_raw_text: str, history: list = None):
     api_key, model = get_openai_config()
     if not api_key:
         return None, "missing_key"
 
     cat_list_str = ", ".join(snapshot["categorie_nomi"]) or "Nessuna categoria"
+    zone_list_str = ", ".join(snapshot.get("zone") or []) or "Nessuna"
     clienti_summary = [
         {
             "id": c["id"],
@@ -2940,8 +4192,10 @@ def call_openai_agent(user_message: str, page_context: dict, snapshot: dict, upl
 
     system_prompt = f"""Sei il Super-Agente Operativo AI con pieno controllo sul Gestionale HoReCa di Leonardo.
 Puoi rispondere a QUALSIASI domanda sui dati del gestionale e puoi eseguire/sistemare in automatico QUALSIASI operazione sul sito usando i tuoi tool:
+- Per QUALSIASI domanda informativa (schede clienti, telefoni, consegne, fatturati mensili, confronti mese su mese, prodotti lavorati o non lavorati con prezzi concorrenza, visite, scadenze, volantini, comparatori, zone o ricerche libere), CHIAMA SEMPRE il tool `query_gestionale_info` prima di rispondere per avere dati reali e aggiornati dal database.
 - Caricare e auto-categorizzare prodotti (`prepare_catalog_import`, `prepare_auto_categorize`)
 - Modificare prezzi (% o fissi), categorie o nomi nel catalogo (`manage_catalog_and_prices`)
+- Analizzare PDF/liste di variazione prezzi in percentuale rispetto ai prezzi pagati dai clienti alla concorrenza (`analyze_price_variations`)
 - Inserire prodotti nel listino di un cliente (`prepare_client_products_assignment`)
 - Cercare quali clienti lavorano un prodotto o prodotti simili (`search_clients_for_product`)
 - Creare/modificare clienti, zone, telefoni, giri visita Lunedì-Sabato e consegne (`manage_client`)
@@ -2952,7 +4206,9 @@ Puoi rispondere a QUALSIASI domanda sui dati del gestionale e puoi eseguire/sist
 
 DATA ODIERNA: {snapshot['oggi']} (Settimana #{snapshot['settimana_corrente']})
 PAGINA ATTUALE DELL'UTENTE: {page_context.get('path', '/')} (Cliente attivo: {page_context.get('cliente_id') or 'Nessuno'})
+KPI RAPIDI: {len(snapshot['clienti'])} clienti | {len(snapshot['prodotti'])} prodotti | {snapshot.get('scadenze_count', 0)} scadenze | {snapshot.get('volantini_count', 0)} volantini | {len(snapshot['comparazioni'])} comparazioni
 CATEGORIE: {cat_list_str}
+ZONE: {zone_list_str}
 CLIENTI ({len(snapshot['clienti'])}): {json.dumps(clienti_summary, ensure_ascii=False)}
 VISITE RECENTI/PROGRAMMATE: {json.dumps(snapshot['visite'][:20], ensure_ascii=False)}
 ORDINI SETTIMANA CORRENTE: {json.dumps(snapshot['ordini_settimana'], ensure_ascii=False)}
@@ -2969,24 +4225,28 @@ FILE ALLEGATO DALL'UTENTE:
 {uploaded_raw_text[:3000]}
 """
 
+    hist_msgs = _sanitize_chat_history(history)
+    messages = (
+        [{"role": "system", "content": system_prompt}]
+        + hist_msgs
+        + [{"role": "user", "content": user_message or "Procedi con il file allegato."}]
+    )
     payload = {
         "model": model,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_message or "Procedi con il file allegato."}
-        ],
+        "messages": messages,
         "tools": OPENAI_TOOLS,
         "tool_choice": "auto",
         "temperature": 0.2
+    }
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json"
     }
 
     try:
         resp = requests.post(
             "https://api.openai.com/v1/chat/completions",
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json"
-            },
+            headers=headers,
             json=payload,
             timeout=35
         )
@@ -2995,6 +4255,43 @@ FILE ALLEGATO DALL'UTENTE:
             return None, f"Errore OpenAI ({resp.status_code}): {err_body}"
         data = resp.json()
         choice = data["choices"][0]["message"]
+
+        # Loop a 2 turni per interrogazioni read-only `query_gestionale_info`
+        tcalls = choice.get("tool_calls") or []
+        if tcalls and (tcalls[0].get("function") or {}).get("name") == "query_gestionale_info":
+            tc0 = tcalls[0]
+            try:
+                q_args = json.loads((tc0.get("function") or {}).get("arguments") or "{}")
+            except Exception:
+                q_args = {}
+            q_tipo = q_args.get("tipo") or "ricerca_libera"
+            if "query" not in q_args and user_message:
+                q_args["query"] = user_message
+            q_res = query_gestionale_info(q_tipo, q_args, snapshot, history=hist_msgs, page_context=page_context)
+
+            try:
+                messages_step2 = messages + [
+                    choice,
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc0.get("id") or "call_info_1",
+                        "content": json.dumps(q_res, ensure_ascii=False, default=str)[:14000],
+                    },
+                ]
+                resp2 = requests.post(
+                    "https://api.openai.com/v1/chat/completions",
+                    headers=headers,
+                    json={"model": model, "messages": messages_step2, "temperature": 0.2},
+                    timeout=35,
+                )
+                if resp2.status_code == 200:
+                    ch2 = resp2.json()["choices"][0]["message"]
+                    if ch2.get("content"):
+                        return {"content": ch2["content"], "tool_calls": []}, None
+            except Exception:
+                pass
+            return {"content": q_res.get("summary_markdown") or "Dati recuperati.", "tool_calls": []}, None
+
         return choice, None
     except Exception as e:
         return None, f"Errore di connessione a OpenAI: {str(e)}"
@@ -3583,28 +4880,89 @@ def build_action_from_intent(intent_name: str, args: dict, snapshot: dict, page_
             "revenue_opportunities": opp_res,
         }
 
+    elif intent_name == "query_gestionale_info":
+        q_tipo = args.get("tipo") or "ricerca_libera"
+        q_res = query_gestionale_info(q_tipo, args, snapshot, page_context=page_context)
+        return {
+            "reply": q_res.get("summary_markdown") or "Nessun dato disponibile.",
+            "pending_action": None,
+        }
+
+    elif intent_name == "analyze_price_variations":
+        raw_txt = (args.get("raw_text") or "").strip()
+        fname = (args.get("filename") or "Variazione Prezzi").strip()
+        soglia = args.get("soglia_pct") or 10.0
+        pv_res = analyze_price_variations(raw_text=raw_txt, soglia_pct=soglia, filename=fname)
+        if not pv_res.get("ok"):
+            return {"reply": f"⚠️ {pv_res.get('error')}", "pending_action": None}
+        return {
+            "reply": (
+                f"📉 **Analisi Variazione Prezzi Completata!**\n"
+                f"- **{pv_res['totale_prodotti_pdf']} prodotti** letti ({pv_res['totale_ribassi']} con ribasso)\n"
+                f"- 🏆 **{pv_res['totale_battuti']} opportunità** in cui ora siamo **più convenienti o pari** al prezzo attuale del cliente\n"
+                f"- 🎯 **{pv_res['totale_vicinissimi']} opportunità** in cui ci siamo **avvicinati entro il {pv_res['soglia_pct']:.0f}%**\n"
+                f"- 👥 **{pv_res['totale_clienti_recuperabili']} clienti recuperabili** — [Apri sezione Listini → Variazione Prezzi](/listini?tab=variazioni)"
+            ),
+            "pending_action": None,
+            "price_variations": pv_res,
+        }
+
     return None
 
 
-def local_smart_router(user_message: str, page_context: dict, snapshot: dict, uploaded_products: list, auto_execute: bool = False, uploaded_raw_text: str = ""):
+def local_smart_router(
+    user_message: str,
+    page_context: dict,
+    snapshot: dict,
+    uploaded_products: list,
+    auto_execute: bool = False,
+    uploaded_raw_text: str = "",
+    history: list = None,
+    uploaded_filename: str = "",
+):
     """Router locale intelligente: capisce qualsiasi richiesta operativa o informativa anche senza API key."""
     msg = (user_message or "").strip()
     msg_low = msg.lower()
+    is_info_question = msg.endswith("?") or bool(re.match(
+        r"^(?:quant[oaie]|chi|qual[ei]?|dimmi|dammi|mostrami|fammi\s+(?:vedere|sapere)|elenca|lista|trova|cerca|come|dove|quando|che\s+(?:prezz|prodott|client|zon|ordin|visit|consegn)|sai|puoi\s+dirmi|a\s+che\s+prezzo|confront[ao]|riepilog|riassum|situazion|andament|scheda|dossier|dettagl|info|informazion|prezzo\s+(?:di|del|della|dei|degli|delle|e)|e\s+(?:qual|quant|chi|come|dove|quando))\b",
+        msg_low,
+    ))
     combined_text = (msg + "\n" + (uploaded_raw_text or "")).strip()
     combined_low = combined_text.lower()
+    page_client_id = (page_context or {}).get("cliente_id")
 
-    matched_client = None
-    for cli in snapshot["clienti"]:
-        if cli["nome"].lower() in msg_low:
-            matched_client = cli["nome"]
-            break
+    hit_cli = _fuzzy_find_client(msg, snapshot["clienti"], page_client_id=page_client_id, history=history)
+    matched_client = hit_cli["nome"] if hit_cli else None
 
-    # 0a. Offerta Giornaliera Pesce Locale / Ittico -> matching automatico clienti + messaggio WhatsApp
-    if any(k in combined_low for k in [
+    is_scad_flag = any(k in combined_low for k in [
+        "lista scadenz", "prodotti in scadenz", "offerta scadenz", "promo scadenz",
+        "scadenze di oggi", "chi lavora queste scadenz", "volantino scadenz", "merce in scadenz"
+    ]) or (bool(uploaded_raw_text) and "scadenz" in combined_low)
+    is_fish_flag = any(k in combined_low for k in [
         "pesce locale", "offerta ittico", "offerta pesce", "lista pesce",
         "pesce del giorno", "arrivi pesce", "ittico fresco oggi", "pescato di oggi",
         "offerta giornaliera ittico", "pesce di oggi"
-    ]):
+    ])
+    has_pct_var = bool(re.search(
+        r"(?:\(\s*[+-]?\s*\d+(?:[\.,]\d+)?\s*%\s*\)|[+-]\s*\d+(?:[\.,]\d+)?\s*%|\b(?:ribasso|sconto|aumento|calo)\b.*?\d+(?:[\.,]\d+)?\s*%)",
+        combined_low,
+    ))
+
+    # 0e. Analisi Variazione Prezzi (PDF o testo con percentuali vs prezzi clienti concorrenza)
+    if (
+        ("variazion" in combined_low and ("prezz" in combined_low or "listin" in combined_low))
+        or "con quel listino" in combined_low
+        or "avvicino al prezzo" in combined_low
+        or (uploaded_raw_text and has_pct_var and not is_scad_flag and not is_fish_flag)
+    ):
+        return build_action_from_intent(
+            "analyze_price_variations",
+            {"raw_text": uploaded_raw_text or combined_text, "filename": uploaded_filename or "Variazione Prezzi"},
+            snapshot, page_context, uploaded_products, auto_execute
+        )
+
+    # 0a. Offerta Giornaliera Pesce Locale / Ittico -> matching automatico clienti + messaggio WhatsApp
+    if is_fish_flag:
         return build_action_from_intent(
             "match_daily_fish",
             {"lista_pesce": combined_text},
@@ -3612,10 +4970,7 @@ def local_smart_router(user_message: str, page_context: dict, snapshot: dict, up
         )
 
     # 0b. Lista Scadenze -> matching clienti che lavorano quei prodotti + messaggio + volantino veloce scadenze
-    if any(k in combined_low for k in [
-        "lista scadenz", "prodotti in scadenz", "offerta scadenz", "promo scadenz",
-        "scadenze di oggi", "chi lavora queste scadenz", "volantino scadenz", "merce in scadenz"
-    ]) or (uploaded_raw_text and "scadenz" in combined_low):
+    if is_scad_flag:
         return build_action_from_intent(
             "match_scadenze",
             {"lista_scadenze": combined_text, "usa_scadenze_salvate": not bool(uploaded_products or re.search(r'\d{2}[\/\-\.]\d{2}', combined_text))},
@@ -3698,7 +5053,9 @@ def local_smart_router(user_message: str, page_context: dict, snapshot: dict, up
         )
 
     # 4. Creazione Preventivo nel COMPARATORE OFFERTE ("crea comparazione", "nel comparatore", "preventivo comparatore")
-    if any(k in msg_low for k in ["comparatore", "comparazione", "preventivo comparativo"]):
+    if any(k in msg_low for k in ["comparatore", "comparazione", "preventivo comparativo"]) and (
+        uploaded_products or (not is_info_question and any(v in msg_low for v in ("crea", "nuov", "prepara", "genera", "fai", "salva")))
+    ):
         extracted = uploaded_products or extract_products_from_free_text(msg, snapshot["categorie_nomi"])
         comp_rows = [
             {
@@ -3756,7 +5113,14 @@ def local_smart_router(user_message: str, page_context: dict, snapshot: dict, up
         return build_action_from_intent("prepare_auto_categorize", {}, snapshot, page_context, uploaded_products, auto_execute)
 
     # 7. Creazione volantino
-    if any(k in msg_low for k in ["volantino", "flyer", "promo mensile", "locandina"]):
+    if any(k in msg_low for k in ["volantino", "flyer", "promo mensile", "locandina"]) and (
+        uploaded_products or (
+            not is_info_question and (
+                any(v in msg_low for v in ("crea", "genera", "prepara", "fai", "nuov", "costruisc", "monta"))
+                or re.search(r"\b\d\s*[xX]\s*\d\b", msg_low)
+            )
+        )
+    ):
         tema = "promo_mensile"
         if "carne" in msg_low:
             tema = "carne"
@@ -3791,7 +5155,9 @@ def local_smart_router(user_message: str, page_context: dict, snapshot: dict, up
         )
 
     # 8. Assegnazione prodotti a un cliente
-    if matched_client and any(k in msg_low for k in ["assegna", "inserisci", "aggiungi", "listino", "prodott"]):
+    if matched_client and not is_info_question and any(k in msg_low for k in [
+        "assegna", "inserisci", "aggiungi", "metti nel listino", "carica nel listino", "copia categoria", "copia la categoria"
+    ]):
         extracted = uploaded_products or extract_products_from_free_text(msg, snapshot["categorie_nomi"])
         cat_copy = ""
         for c in snapshot["categorie_nomi"]:
@@ -3805,14 +5171,20 @@ def local_smart_router(user_message: str, page_context: dict, snapshot: dict, up
                 snapshot, page_context, uploaded_products, auto_execute
             )
 
-    # 9. Caricamento prodotti a catalogo (da file allegato o lista testo)
-    extracted = uploaded_products or extract_products_from_free_text(msg, snapshot["categorie_nomi"])
-    if extracted:
+    # 9. Caricamento prodotti a catalogo (solo da file allegato o richiesta esplicita, MAI su domande informative)
+    has_import_verb = any(v in msg_low for v in ("aggiung", "inserisc", "carica", "import", "salva", "crea"))
+    has_structured_catalog_hint = bool(re.search(r"(?:€|\d+[\.,]\d{2})", msg))
+    extracted = uploaded_products or (
+        extract_products_from_free_text(msg, snapshot["categorie_nomi"])
+        if (not is_info_question and (has_import_verb or has_structured_catalog_hint))
+        else []
+    )
+    if uploaded_products or (extracted and not is_info_question and (has_import_verb or any(p.get("prezzo", 0) > 0 for p in extracted))):
         return build_action_from_intent("prepare_catalog_import", {"prodotti": extracted}, snapshot, page_context, uploaded_products, auto_execute)
 
     # 10. Risposta universale a qualsiasi domanda sul sito / database
     return {
-        "reply": answer_universal_site_question(msg, snapshot),
+        "reply": answer_universal_site_question(msg, snapshot, history=history, page_context=page_context),
         "pending_action": None
     }
 
@@ -3861,7 +5233,9 @@ def api_ai_agent_chat():
     snapshot = get_db_snapshot()
     uploaded_products = []
     uploaded_raw_text = ""
+    uploaded_filename = ""
     auto_execute = True
+    history = []
 
     if request.content_type and "multipart/form-data" in request.content_type:
         user_message = (request.form.get("message") or "").strip()
@@ -3871,20 +5245,26 @@ def api_ai_agent_chat():
             page_context = json.loads(page_context_raw)
         except Exception:
             page_context = {}
+        try:
+            history = json.loads(request.form.get("history") or "[]")
+        except Exception:
+            history = []
 
         file_obj = request.files.get("file")
         if file_obj and file_obj.filename:
+            uploaded_filename = file_obj.filename
             uploaded_products, uploaded_raw_text = parse_uploaded_file(file_obj, snapshot["categorie_nomi"])
     else:
         data = request.get_json(silent=True) or {}
         user_message = (data.get("message") or "").strip()
         page_context = data.get("page_context") or {}
+        history = data.get("history") or []
         if "auto_execute" in data:
             auto_execute = bool(data.get("auto_execute"))
 
     api_key, _ = get_openai_config()
     if api_key:
-        choice, err = call_openai_agent(user_message, page_context, snapshot, uploaded_products, uploaded_raw_text)
+        choice, err = call_openai_agent(user_message, page_context, snapshot, uploaded_products, uploaded_raw_text, history=history)
         if choice:
             tool_calls = choice.get("tool_calls") or []
             if tool_calls:
@@ -3896,6 +5276,8 @@ def api_ai_agent_chat():
                     fn_args = {}
                 if "raw_text" not in fn_args and uploaded_raw_text:
                     fn_args["raw_text"] = uploaded_raw_text
+                if "filename" not in fn_args and uploaded_filename:
+                    fn_args["filename"] = uploaded_filename
                 result = build_action_from_intent(fn_name, fn_args, snapshot, page_context, uploaded_products, auto_execute)
                 if result:
                     return jsonify({"ok": True, **result})
@@ -3903,7 +5285,16 @@ def api_ai_agent_chat():
             if content:
                 return jsonify({"ok": True, "reply": content, "pending_action": None})
 
-    result = local_smart_router(user_message, page_context, snapshot, uploaded_products, auto_execute, uploaded_raw_text=uploaded_raw_text)
+    result = local_smart_router(
+        user_message,
+        page_context,
+        snapshot,
+        uploaded_products,
+        auto_execute,
+        uploaded_raw_text=uploaded_raw_text,
+        history=history,
+        uploaded_filename=uploaded_filename,
+    )
     return jsonify({"ok": True, **result})
 
 

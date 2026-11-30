@@ -1,0 +1,1159 @@
+{% extends "01_base.html" %}
+
+{% block title %}Listini, Pesce Locale, Scadenze &amp; Variazioni Prezzi - Horeca Suite{% endblock %}
+
+{% block styles %}
+{{ super() }}
+<style>
+  .listini-nav-pills .nav-link {
+    border-radius: 14px;
+    font-weight: 700;
+    padding: 0.65rem 1.15rem;
+    color: var(--text-muted);
+    background: var(--card-bg);
+    border: 1px solid var(--border-color);
+    transition: all 0.2s ease;
+  }
+  .listini-nav-pills .nav-link.active {
+    background: linear-gradient(135deg, #0284c7 0%, #2563eb 100%);
+    color: #fff;
+    border-color: transparent;
+    box-shadow: 0 6px 16px rgba(2, 132, 199, 0.24);
+  }
+  .listini-card {
+    background-color: var(--card-bg);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    padding: 1.35rem;
+    box-shadow: var(--shadow-sm);
+  }
+  .var-kpi-box {
+    border: 1px solid var(--border-color);
+    background: var(--bg-color);
+    border-radius: 14px;
+    padding: 0.8rem 1rem;
+  }
+  .var-kpi-val {
+    font-family: 'Outfit', sans-serif;
+    font-size: 1.45rem;
+    font-weight: 800;
+    line-height: 1.1;
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+{% set cur_tab = active_tab or 'pesce' %}
+<div class="container-fluid px-0">
+
+  <!-- Executive Header -->
+  <div class="executive-hero d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div>
+      <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+        <span class="badge rounded-pill px-3 py-1 fw-semibold" style="background: rgba(56,189,248,0.22); color: #bae6fd; border: 1px solid rgba(56,189,248,0.4); font-size: 0.72rem;">
+          <i class="bi bi-file-earmark-spreadsheet-fill me-1"></i>HUB LISTINI &amp; OPPORTUNITÀ PREZZO
+        </span>
+        <span class="badge rounded-pill px-3 py-1 fw-semibold" style="background: rgba(255,255,255,0.14); color: #fff; font-size: 0.72rem;">
+          {{ scadenze_count or 0 }} scadenze in memoria · {{ volantini_pesce|length }} volantini pesce
+        </span>
+      </div>
+      <h1 class="display-6 mb-1 fw-bold"><i class="bi bi-tags-fill text-info me-2"></i>Listini, Offerte &amp; Variazioni Prezzi</h1>
+      <p class="mb-0" style="color: rgba(226,232,240,0.85);">
+        Gestisci in un solo posto <strong>Offerta Pesce Locale</strong>, <strong>Lista Scadenze 4×4</strong>, <strong>Volantino Pesce</strong> e il nuovo analizzatore PDF <strong>Variazione Prezzi</strong>.
+      </p>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <a href="{{ url_for('lista_volantini_beta') }}" class="btn btn-light rounded-4 px-3 py-2 fw-bold d-flex align-items-center gap-2 shadow-sm">
+        <i class="bi bi-palette-fill text-primary"></i> Editor Volantini
+      </a>
+      <a href="{{ url_for('ordini_settimanali') }}" class="btn rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2"
+         style="background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.2);">
+        <i class="bi bi-truck"></i> Ordini Settimanali
+      </a>
+    </div>
+  </div>
+
+  <!-- Main Listini Tabs -->
+  <ul class="nav listini-nav-pills gap-2 mb-4" id="listiniHubTabs" role="tablist">
+    <li class="nav-item" role="presentation">
+      <button class="nav-link {% if cur_tab == 'pesce' %}active{% endif %}" id="tab-listini-pesce"
+              data-bs-toggle="pill" data-bs-target="#pane-pesce-locale" type="button" role="tab">
+        <i class="bi bi-water me-1"></i>1. Offerta Pesce Locale
+      </button>
+    </li>
+    <li class="nav-item" role="presentation">
+      <button class="nav-link {% if cur_tab == 'scadenze' %}active{% endif %}" id="tab-listini-scadenze"
+              data-bs-toggle="pill" data-bs-target="#pane-lista-scadenze" type="button" role="tab">
+        <i class="bi bi-hourglass-split me-1"></i>2. Lista Scadenze &amp; Volantino 4×4
+      </button>
+    </li>
+    <li class="nav-item" role="presentation">
+      <button class="nav-link {% if cur_tab == 'volantino_pesce' %}active{% endif %}" id="tab-listini-volpesce"
+              data-bs-toggle="pill" data-bs-target="#pane-volantino-pesce" type="button" role="tab">
+        <i class="bi bi-palette-fill me-1"></i>3. Volantino Pesce ({{ volantini_pesce|length }})
+      </button>
+    </li>
+    <li class="nav-item" role="presentation">
+      <button class="nav-link {% if cur_tab == 'variazioni' %}active{% endif %}" id="tab-listini-variazioni"
+              data-bs-toggle="pill" data-bs-target="#pane-variazione-prezzi" type="button" role="tab">
+        <i class="bi bi-graph-down-arrow me-1"></i>4. Variazione Prezzi (PDF)
+      </button>
+    </li>
+  </ul>
+
+  <div class="tab-content" id="listiniHubTabContent">
+
+    <!-- ================================================================ -->
+    <!-- TAB 1: OFFERTA PESCE LOCALE & ITTICO                             -->
+    <!-- ================================================================ -->
+    <div class="tab-pane fade {% if cur_tab == 'pesce' %}show active{% endif %}" id="pane-pesce-locale" role="tabpanel">
+      <div class="listini-card">
+        <div class="row g-3">
+          <div class="col-12 col-lg-5">
+            <div class="p-3 rounded-4 border bg-body-tertiary h-100">
+              <h6 class="fw-bold mb-1 d-flex align-items-center gap-2">
+                <i class="bi bi-water text-info fs-5"></i>
+                <span>Incolla Lista Pesce Locale &amp; Offerta Giornaliera Ittico</span>
+              </h6>
+              <p class="small text-muted mb-2">
+                Scrivi o incolla i prodotti ittici disponibili oggi (o carica il PDF): trovi subito <strong>quali clienti lavorano quei prodotti</strong>, prepari i messaggi WhatsApp e puoi generare in 1 clic il <strong>Volantino Pesce</strong>.
+              </p>
+              <textarea id="fishOfferTextInput" rows="7" class="form-control form-control-sm mb-2"
+                        placeholder="Esempio:&#10;Spigola locale fresca 14,50 €/kg&#10;Orata locale 13,90 €/kg&#10;Calamaro fresco 18,50 €/kg&#10;Gambero rosso 28,00 €/kg&#10;Polpo verace 16,90 €/kg"></textarea>
+              <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between">
+                <input type="file" id="fishOfferPdfInput" accept=".pdf" class="form-control form-control-sm" style="max-width: 220px;">
+                <button type="button" id="btnRunFishMatcher" class="btn btn-info text-dark fw-bold btn-sm px-3 py-2 rounded-3 shadow-sm">
+                  <i class="bi bi-magic me-1"></i>Trova Clienti &amp; Prepara Messaggi
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="col-12 col-lg-7">
+            <div id="fishMatcherResultsBox" class="p-3 rounded-4 border h-100" style="max-height: 580px; overflow-y: auto;">
+              <div class="text-center text-muted py-5 small">
+                <i class="bi bi-water fs-1 text-info opacity-50 d-block mb-2"></i>
+                Incolla a sinistra la lista del pesce locale (o carica il PDF) e clicca <strong>Trova Clienti &amp; Prepara Messaggi</strong>.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================================================================ -->
+    <!-- TAB 2: LISTA SCADENZE & VOLANTINO 4×4                            -->
+    <!-- ================================================================ -->
+    <div class="tab-pane fade {% if cur_tab == 'scadenze' %}show active{% endif %}" id="pane-lista-scadenze" role="tabpanel">
+      <div class="listini-card">
+        <div class="row g-3">
+          <div class="col-12 col-lg-5">
+            <div class="p-3 rounded-4 border bg-body-tertiary h-100">
+              <h6 class="fw-bold mb-1 d-flex align-items-center gap-2">
+                <i class="bi bi-hourglass-split text-warning fs-5"></i>
+                <span>Lista Scadenze (PDF o Testo con Quantità e Data Scadenza)</span>
+              </h6>
+              <p class="small text-muted mb-2">
+                Carica il PDF Scadenze o incolla la lista: escludiamo automaticamente dal messaggio chi paga già meno nel proprio listino (avvisandoti soltanto) e generi in 1 clic il <strong>Volantino 4×4 nell'Editor Normale</strong>.
+              </p>
+              <div class="mb-2">
+                <label class="form-label small fw-bold mb-1">Carica PDF Lista Scadenze</label>
+                <input type="file" id="scadenzePdfInput" accept=".pdf" class="form-control form-control-sm">
+              </div>
+              <textarea id="scadenzeTextInput" rows="5" class="form-control form-control-sm mb-2"
+                        placeholder="Oppure incolla qui le righe in scadenza:&#10;13150574 Mozzarella Julienne 2,5kg - Scad 28/11/2026 - Disp 24 pz - € 4,50&#10;Salmone Affumicato 1kg - Scad 29/11/2026 - Disp 12 pz - € 14,90"></textarea>
+              <div class="d-flex flex-wrap gap-2">
+                <button type="button" id="btnRunScadenzeMatcher" class="btn btn-warning text-dark fw-bold btn-sm px-3 py-2 rounded-3 shadow-sm flex-grow-1">
+                  <i class="bi bi-lightning-charge-fill me-1"></i>Analizza Scadenze &amp; Abbina Clienti
+                </button>
+                <button type="button" id="btnLoadSavedScadenze" class="btn btn-outline-secondary btn-sm px-3 py-2 rounded-3 fw-semibold" title="Usa l'ultima lista scadenze caricata nel database">
+                  <i class="bi bi-database-check me-1"></i>Usa Scadenze Salvate
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="col-12 col-lg-7">
+            <div id="scadenzeMatcherResultsBox" class="p-3 rounded-4 border h-100" style="max-height: 600px; overflow-y: auto;">
+              <div class="text-center text-muted py-5 small">
+                <i class="bi bi-hourglass-split fs-1 text-warning opacity-50 d-block mb-2"></i>
+                Carica il PDF scadenze, incolla la lista oppure clicca <strong>Usa Scadenze Salvate</strong> per vedere i clienti abbinati, i messaggi e creare il volantino 4×4.
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================================================================ -->
+    <!-- TAB 3: VOLANTINO PESCE (CREAZIONE & ARCHIVIO)                    -->
+    <!-- ================================================================ -->
+    <div class="tab-pane fade {% if cur_tab == 'volantino_pesce' %}show active{% endif %}" id="pane-volantino-pesce" role="tabpanel">
+      <div class="row g-4">
+        <div class="col-12 col-lg-5">
+          <div class="listini-card h-100">
+            <h5 class="fw-bold mb-1 d-flex align-items-center gap-2">
+              <i class="bi bi-palette-fill text-info"></i>
+              <span>Crea Volantino Pesce in Griglia</span>
+            </h5>
+            <p class="small text-muted mb-3">
+              Genera subito un <strong>Volantino Pesce</strong> nell'Editor Normale (3×3 o 4×4, immagini salvate e sfondo ittico applicati in automatico) da PDF, lista testuale o prodotti a catalogo.
+            </p>
+
+            <div class="row g-2 mb-2">
+              <div class="col-8">
+                <label class="form-label small fw-bold mb-1">Titolo Volantino</label>
+                <input type="text" id="vp-titolo" class="form-control form-control-sm" placeholder="es. Offerta Pesce Fresco del Giorno">
+              </div>
+              <div class="col-4">
+                <label class="form-label small fw-bold mb-1">Griglia</label>
+                <select id="vp-grid" class="form-select form-select-sm fw-semibold">
+                  <option value="3x3" selected>3×3 (9/pag)</option>
+                  <option value="4x4">4×4 (16/pag)</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="mb-2">
+              <label class="form-label small fw-bold mb-1">Da PDF Offerta Pesce (opzionale)</label>
+              <input type="file" id="vp-pdf-file" accept=".pdf" class="form-control form-control-sm">
+            </div>
+
+            <div class="mb-2">
+              <label class="form-label small fw-bold mb-1">Oppure incolla righe prodotto</label>
+              <textarea id="vp-raw-text" rows="3" class="form-control form-control-sm"
+                        placeholder="Spigola fresca 14,50 €/kg&#10;Orata locale 13,90 €/kg&#10;Calamaro nostrano 18,50 €/kg"></textarea>
+            </div>
+
+            <div class="mb-3">
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <label class="form-label small fw-bold mb-0">Oppure seleziona da Catalogo Ittico ({{ prodotti_pesce_catalogo|length }})</label>
+                <button type="button" id="btn-vp-select-all" class="btn btn-link btn-sm p-0 text-decoration-none">Seleziona visibili</button>
+              </div>
+              <input type="text" id="vp-cat-search" class="form-control form-control-sm mb-1.5" placeholder="Filtra prodotti ittici per nome o codice...">
+              <div class="border rounded-3 p-2 bg-body-tertiary" style="max-height: 200px; overflow-y: auto;" id="vp-catalog-list">
+                {% for p in prodotti_pesce_catalogo %}
+                  <label class="d-flex align-items-center justify-content-between py-1 px-1.5 border-bottom small vp-cat-item"
+                         data-search="{{ (p.codice or '')|lower }} {{ (p.nome or '')|lower }}" style="cursor:pointer;">
+                    <span class="d-flex align-items-center gap-2">
+                      <input type="checkbox" class="form-check-input vp-cat-chk" value="{{ p.id }}">
+                      <span>
+                        {% if p.codice %}<code class="me-1">{{ p.codice }}</code>{% endif %}
+                        <strong>{{ p.nome }}</strong>
+                      </span>
+                    </span>
+                    <span class="badge bg-info-subtle text-info-emphasis">€ {{ '%.2f'|format(p.prezzo or 0) }}</span>
+                  </label>
+                {% else %}
+                  <div class="text-muted small text-center py-3">Nessun prodotto ittico a catalogo: incolla le righe sopra o carica un PDF.</div>
+                {% endfor %}
+              </div>
+            </div>
+
+            <div class="d-grid">
+              <button type="button" id="btn-create-volantino-pesce" class="btn btn-info text-dark fw-bold rounded-3 py-2">
+                <i class="bi bi-grid-3x3-gap-fill me-1"></i>Crea &amp; Apri Volantino Pesce
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-12 col-lg-7">
+          <div class="listini-card h-100">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+              <h5 class="fw-bold mb-0"><i class="bi bi-collection-fill text-primary me-2"></i>Volantini Pesce Salvati</h5>
+              <a href="{{ url_for('lista_volantini_beta') }}" class="btn btn-sm btn-outline-primary rounded-pill">Tutti i Volantini</a>
+            </div>
+            <div class="table-responsive" style="max-height: 500px; overflow-y: auto;">
+              <table class="table table-sm align-middle mb-0">
+                <thead class="table-light">
+                  <tr>
+                    <th style="width: 70px;">ID</th>
+                    <th>Nome Volantino</th>
+                    <th style="width: 140px;">Creato il</th>
+                    <th style="width: 170px;" class="text-end">Azioni</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for v in volantini_pesce %}
+                    <tr>
+                      <td class="fw-bold text-muted">#{{ v.id }}</td>
+                      <td>
+                        <div class="fw-bold">{{ v.nome }}</div>
+                        <span class="badge bg-info-subtle text-info-emphasis rounded-pill" style="font-size:0.7rem;">{{ v.tipo or 'promo_pesce' }}</span>
+                      </td>
+                      <td class="small text-muted font-monospace">{{ v.creato_il_str }}</td>
+                      <td class="text-end">
+                        <a href="/beta-volantino/{{ v.id }}" class="btn btn-sm btn-primary rounded-pill px-2.5 fw-semibold">
+                          <i class="bi bi-pencil-square me-1"></i>Apri
+                        </a>
+                      </td>
+                    </tr>
+                  {% else %}
+                    <tr>
+                      <td colspan="4" class="text-center text-muted py-4 small">Nessun Volantino Pesce creato finora. Creane uno dal pannello a sinistra!</td>
+                    </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================================================================ -->
+    <!-- TAB 4: VARIAZIONE PREZZI (PDF -> % -> RECUPERO CONCORRENZA)      -->
+    <!-- ================================================================ -->
+    <div class="tab-pane fade {% if cur_tab == 'variazioni' %}show active{% endif %}" id="pane-variazione-prezzi" role="tabpanel">
+      <div class="row g-4">
+        <div class="col-12 col-lg-5">
+          <div class="listini-card">
+            <h5 class="fw-bold mb-1 d-flex align-items-center gap-2">
+              <i class="bi bi-graph-down-arrow text-success"></i>
+              <span>Analizzatore PDF Variazione Prezzi</span>
+            </h5>
+            <p class="small text-muted mb-3">
+              Carica il PDF delle variazioni di prezzo (es. ribassi <code>-10%</code>, <code>-8,5%</code>): leggiamo le percentuali prodotto per prodotto e verifichiamo automaticamente se ti avvicini o batti i prezzi dei clienti che oggi non acquistano quel prodotto da te perché pagano meno altrove.
+            </p>
+
+            <div class="mb-2">
+              <label class="form-label small fw-bold mb-1">Carica PDF Variazione Prezzi</label>
+              <input type="file" id="var-pdf-file" accept=".pdf" class="form-control form-control-sm">
+            </div>
+
+            <div class="mb-2">
+              <label class="form-label small fw-bold mb-1">Oppure incolla righe con % variazione</label>
+              <textarea id="var-raw-text" rows="5" class="form-control form-control-sm font-monospace"
+                        placeholder="Esempi supportati:&#10;13150574 Salmone Norvegese 1kg -12%&#10;PL01 Polpo Verace € 18,50 -> € 16,20 (-12,4%)&#10;01000013 Parmigiano Reggiano ribasso 8%"></textarea>
+            </div>
+
+            <div class="row g-2 align-items-end mb-3">
+              <div class="col-6">
+                <label class="form-label small fw-bold mb-1">Soglia "Molto Vicino"</label>
+                <select id="var-soglia-pct" class="form-select form-select-sm fw-semibold">
+                  <option value="5">Entro +5% dal cliente</option>
+                  <option value="10" selected>Entro +10% dal cliente</option>
+                  <option value="15">Entro +15% dal cliente</option>
+                  <option value="20">Entro +20% dal cliente</option>
+                </select>
+              </div>
+              <div class="col-6 d-grid">
+                <button type="button" id="btn-run-variazioni" class="btn btn-success fw-bold btn-sm py-2 rounded-3">
+                  <i class="bi bi-search-heart me-1"></i>Analizza Variazioni
+                </button>
+              </div>
+            </div>
+
+            <div class="border-top pt-2 mt-2">
+              <div class="fw-bold text-muted mb-1.5" style="font-size: 0.72rem;">ULTIME ANALISI SALVATE:</div>
+              <div id="variazioni-history-list" class="d-flex flex-wrap gap-1.5">
+                {% for h in variazioni_storico %}
+                  <button type="button" class="btn btn-outline-secondary btn-sm py-0.5 px-2 var-history-btn" data-hid="{{ h.id }}" style="font-size:0.74rem;">
+                    📄 {{ h.filename }} ({{ h.totale_opportunita }} opp.)
+                  </button>
+                {% else %}
+                  <span class="small text-muted fst-italic">Nessuna analisi salvata ancora.</span>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-12 col-lg-7">
+          <div class="listini-card h-100" id="variazioni-results-box" style="max-height: 760px; overflow-y: auto;">
+            <div class="text-center text-muted py-5 small">
+              <i class="bi bi-graph-down-arrow fs-1 text-success opacity-50 d-block mb-2"></i>
+              Carica un PDF Variazione Prezzi (o incolla le righe con le percentuali) e clicca <strong>Analizza Variazioni</strong>:<br>
+              vedrai subito i clienti recuperabili, la distanza dal prezzo che pagano oggi e il messaggio WhatsApp pronto.
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- ================================================================= -->
+<!-- MODAL LOCANDINA / VOLANTINO VELOCE SCADENZE PERSONALIZZATO CLIENTE -->
+<!-- ================================================================= -->
+<div class="modal fade" id="modalFastScadenzeFlyer" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-lg modal-dialog-centered">
+    <div class="modal-content rounded-4 border-0 shadow-lg overflow-hidden">
+      <div class="modal-header border-0 text-white" style="background: linear-gradient(135deg, #0f172a 0%, #b45309 60%, #dc2626 100%);">
+        <div>
+          <h5 class="modal-title fw-bold mb-0" id="fastFlyerModalTitle">⚡ Volantino Veloce Scadenze</h5>
+          <div class="small text-white-50">Pronto da scaricare come immagine per WhatsApp o aprire nell'Editor Normale 4×4</div>
+        </div>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Chiudi"></button>
+      </div>
+      <div class="modal-body p-3 p-md-4 bg-dark-subtle">
+        <div id="fastFlyerCaptureCard" class="p-4 rounded-4 mx-auto shadow"
+             style="max-width: 680px; background: linear-gradient(180deg, #fffbeb 0%, #ffffff 100%); color: #0f172a; border: 3px solid #f59e0b;">
+          <div class="d-flex justify-content-between align-items-center border-bottom pb-3 mb-3" style="border-color: #fde68a !important;">
+            <div>
+              <span class="badge bg-danger text-white px-3 py-1 rounded-pill fw-bold mb-1">⏳ OFFERTA LAMPO SCADENZE</span>
+              <h3 class="fw-bold mb-0" style="color: #0f172a; font-family: 'Outfit', sans-serif;" id="fastFlyerClientHeader">Offerta Riservata</h3>
+              <div class="small fw-semibold" style="color: #92400e;" id="fastFlyerSubHeader">Disponibilità limitata sui prodotti che lavori</div>
+            </div>
+            <img src="/static/img/logo-pregis-ufficiale.png" alt="PREGIS" style="height: 46px; object-fit: contain;" onerror="this.style.display='none'">
+          </div>
+          <div class="row g-3" id="fastFlyerItemsGrid"></div>
+          <div class="mt-3 pt-2 border-top text-center small fw-bold" style="color: #b45309; border-color: #fde68a !important;">
+            📦 Rispondi su WhatsApp indicando i pezzi o kg da bloccare per il tuo prossimo scarico!
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer justify-content-between">
+        <button type="button" class="btn btn-secondary rounded-pill px-3" data-bs-dismiss="modal">Chiudi</button>
+        <div class="d-flex flex-wrap gap-2">
+          <button type="button" id="btnDownloadFastFlyerPng" class="btn btn-success rounded-pill px-3 fw-bold">
+            <i class="bi bi-download me-1"></i>Scarica Immagine PNG per WhatsApp
+          </button>
+          <button type="button" id="btnOpenInVolantini3" class="btn btn-primary rounded-pill px-3 fw-bold">
+            <i class="bi bi-grid-3x3-gap-fill me-1"></i>Apri in Editor Normale (Griglia 4×4)
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+{{ super() }}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  function escH(s) {
+    return String(s || "")
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#039;");
+  }
+
+  window.openWaWithTextarea = function(phoneClean, textareaId) {
+    const ta = document.getElementById(textareaId);
+    const txt = ta ? ta.value : "";
+    const url = phoneClean
+      ? `https://wa.me/${phoneClean}?text=${encodeURIComponent(txt)}`
+      : `https://wa.me/?text=${encodeURIComponent(txt)}`;
+    window.open(url, "_blank");
+  };
+
+  window.copyFromTextarea = function(btn, textareaId) {
+    const ta = document.getElementById(textareaId);
+    if (!ta) return;
+    navigator.clipboard.writeText(ta.value).then(() => {
+      const orig = btn.innerHTML;
+      btn.innerHTML = `<i class="bi bi-check2-all"></i> Copiato!`;
+      setTimeout(() => { btn.innerHTML = orig; }, 1600);
+    });
+  };
+
+  // Attiva tab da URL ?tab=pesce | scadenze | volantino_pesce | variazioni
+  const urlTab = new URLSearchParams(window.location.search).get("tab");
+  if (urlTab === "scadenze") {
+    document.getElementById("tab-listini-scadenze")?.click();
+  } else if (urlTab === "volantino_pesce") {
+    document.getElementById("tab-listini-volpesce")?.click();
+  } else if (urlTab === "variazioni") {
+    document.getElementById("tab-listini-variazioni")?.click();
+  } else if (urlTab === "pesce") {
+    document.getElementById("tab-listini-pesce")?.click();
+  }
+
+  // =========================================================================
+  // 1. MATCHING PESCE LOCALE & CREAZIONE VOLANTINO PESCE DA LISTA
+  // =========================================================================
+  let lastMatchedFishOfferItems = [];
+
+  document.getElementById("btnRunFishMatcher")?.addEventListener("click", async () => {
+    const btn = document.getElementById("btnRunFishMatcher");
+    const box = document.getElementById("fishMatcherResultsBox");
+    const txt = document.getElementById("fishOfferTextInput")?.value || "";
+    const pdfFile = document.getElementById("fishOfferPdfInput")?.files?.[0];
+
+    if (!txt.trim() && !pdfFile) {
+      return alert("Incolla la lista del pesce locale di oggi oppure seleziona un file PDF.");
+    }
+
+    btn.disabled = true;
+    const orig = btn.innerHTML;
+    btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span>Ricerca clienti...`;
+    box.innerHTML = `<div class="text-center py-5"><div class="spinner-border text-info mb-2"></div><div class="small fw-bold">Incrocio lista pesce locale con i prodotti lavorati dai clienti...</div></div>`;
+
+    try {
+      const fd = new FormData();
+      fd.append("raw_text", txt);
+      if (pdfFile) fd.append("pdf_file", pdfFile);
+
+      const res = await fetch("/api/offerte/match_pesce_giornaliero", { method: "POST", body: fd, credentials: "same-origin" });
+      const data = await res.json();
+      if (!data.ok) {
+        box.innerHTML = `<div class="alert alert-warning small mb-0">${escH(data.error || "Nessun prodotto rilevato.")}</div>`;
+        return;
+      }
+
+      lastMatchedFishOfferItems = data.offer_items || [];
+      const clients = data.clienti_target || [];
+      box.innerHTML = `
+        <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+          <div>
+            <span class="badge bg-info text-dark me-1">${data.totale_prodotti_offerta} prodotti ittici</span>
+            <span class="badge bg-success me-1">${data.totale_clienti_diretti} Clienti Diretti</span>
+            <span class="badge bg-secondary">${data.totale_clienti_affini} Affini Ittico</span>
+          </div>
+          <div class="d-flex flex-wrap gap-2 align-items-center">
+            ${lastMatchedFishOfferItems.length ? `<button type="button" id="btnCreateFishFlyerFromList" class="btn btn-primary btn-sm rounded-pill fw-bold"><i class="bi bi-palette-fill me-1"></i>Crea Volantino Pesce</button>` : ""}
+          </div>
+        </div>
+        <div class="d-flex flex-column gap-3">
+          ${clients.map((c, idx) => {
+            const taId = `fishWaTa_${c.cliente_id}_${idx}`;
+            const badge = c.match_type === "diretto"
+              ? `<span class="badge bg-success">${c.num_match_diretti} Prodotti Lavorati</span>`
+              : `<span class="badge bg-info-subtle text-info-emphasis border">Lavora Ittico</span>`;
+            const matchesHtml = (c.prodotti_abbinati || []).map(m =>
+              `<span class="badge bg-light text-dark border me-1 mb-1">🐟 <strong>${escH(m.offerta_nome)}</strong> → ${escH(m.motivo)}${m.prezzo_abituale > 0 ? " (storico €" + Number(m.prezzo_abituale).toFixed(2) + ")" : ""}</span>`
+            ).join("");
+            return `
+              <div class="p-3 rounded-3 border bg-body-tertiary">
+                <div class="d-flex justify-content-between align-items-center mb-1.5">
+                  <div>
+                    <a href="/clienti/${c.cliente_id}" class="fw-bold text-decoration-none fs-6">${escH(c.cliente_nome)}</a>
+                    <span class="small text-muted ms-1">(${escH(c.zona || "Zona N/D")})</span>
+                  </div>
+                  ${badge}
+                </div>
+                ${matchesHtml ? `<div class="mb-2">${matchesHtml}</div>` : ""}
+                <textarea id="${taId}" rows="4" class="form-control form-control-sm mb-2" style="font-size:0.78rem;">${escH(c.messaggio_whatsapp)}</textarea>
+                <div class="d-flex flex-wrap gap-2">
+                  <button type="button" class="btn btn-success btn-sm fw-bold" onclick="openWaWithTextarea('${escH(c.whatsapp_clean)}', '${taId}')">
+                    <i class="bi bi-whatsapp me-1"></i>Invia su WhatsApp
+                  </button>
+                  <button type="button" class="btn btn-outline-secondary btn-sm" onclick="copyFromTextarea(this, '${taId}')">
+                    <i class="bi bi-clipboard me-1"></i>Copia Messaggio
+                  </button>
+                </div>
+              </div>
+            `;
+          }).join("") || '<div class="text-muted small text-center py-4">Nessun cliente trovato.</div>'}
+        </div>
+      `;
+
+      document.getElementById("btnCreateFishFlyerFromList")?.addEventListener("click", async function() {
+        const b = this;
+        const origB = b.innerHTML;
+        b.disabled = true;
+        b.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span>Creazione...`;
+        try {
+          const r = await fetch("/api/listini/crea_volantino_pesce", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({ prodotti: lastMatchedFishOfferItems, grid: "3x3" })
+          });
+          const d = await r.json();
+          if (d.ok) {
+            window.location.href = d.editor_url || `/beta-volantino/${d.volantino_id}`;
+          } else {
+            alert(d.error || "Errore creazione volantino pesce");
+          }
+        } catch (err) {
+          alert("Errore: " + err.message);
+        } finally {
+          b.disabled = false;
+          b.innerHTML = origB;
+        }
+      });
+    } catch (err) {
+      box.innerHTML = `<div class="alert alert-danger small mb-0">Errore: ${escH(err.message)}</div>`;
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  });
+
+  // =========================================================================
+  // 2. MATCHING LISTA SCADENZE & VOLANTINO 4x4 PERSONALIZZATO
+  // =========================================================================
+  let currentScadenzeFlyerPayload = { cliente_nome: "", prodotti: [] };
+
+  async function runScadenzeMatching(useSavedDb = false) {
+    const btn = document.getElementById("btnRunScadenzeMatcher");
+    const box = document.getElementById("scadenzeMatcherResultsBox");
+    const txt = document.getElementById("scadenzeTextInput")?.value || "";
+    const pdfFile = document.getElementById("scadenzePdfInput")?.files?.[0];
+
+    if (!useSavedDb && !txt.trim() && !pdfFile) {
+      return alert("Carica il PDF Scadenze, incolla la lista oppure clicca 'Usa Scadenze Salvate'.");
+    }
+
+    if (btn) btn.disabled = true;
+    box.innerHTML = `<div class="text-center py-5"><div class="spinner-border text-warning mb-2"></div><div class="small fw-bold">Lettura quantità e date scadenza e incrocio con i prodotti lavorati dai clienti...</div></div>`;
+
+    try {
+      const fd = new FormData();
+      fd.append("raw_text", txt);
+      if (useSavedDb) fd.append("use_saved_db", "1");
+      if (pdfFile && !useSavedDb) fd.append("pdf_file", pdfFile);
+
+      const res = await fetch("/api/offerte/match_scadenze", { method: "POST", body: fd, credentials: "same-origin" });
+      const data = await res.json();
+      if (!data.ok) {
+        box.innerHTML = `<div class="alert alert-warning small mb-0">${escH(data.error || "Nessun prodotto in scadenza trovato.")}</div>`;
+        return;
+      }
+
+      const clients = data.clienti_target || [];
+      const allScadItems = data.scadenze_items || [];
+      window._scadFlyerStore = {
+        all: { cliente_nome: "Tutti i Clienti", prodotti: allScadItems }
+      };
+      clients.forEach((c, idx) => {
+        window._scadFlyerStore[`c_${idx}`] = {
+          cliente_nome: c.cliente_nome || "Cliente",
+          prodotti: c.prodotti_abbinati || []
+        };
+      });
+
+      box.innerHTML = `
+        <div class="d-flex flex-wrap justify-content-between align-items-center border-bottom pb-2 mb-3 gap-2">
+          <div>
+            <span class="badge bg-warning text-dark me-1">${data.totale_prodotti_scadenza} prodotti in scadenza</span>
+            <span class="badge bg-success">${data.totale_clienti_abbinati} Clienti che li lavorano</span>
+          </div>
+          <div class="d-flex flex-wrap gap-2">
+            <button type="button" class="btn btn-primary btn-sm rounded-pill fw-bold"
+                    onclick="createNormalScadenzeFlyerByKey(this, 'all')">
+              <i class="bi bi-grid-3x3-gap-fill me-1"></i>Crea Volantino 4×4 (Editor Normale)
+            </button>
+            <button type="button" class="btn btn-outline-dark btn-sm rounded-pill fw-bold"
+                    onclick="openFastScadenzeFlyerByKey('all')">
+              <i class="bi bi-file-earmark-image me-1"></i>Anteprima Rapida PNG
+            </button>
+          </div>
+        </div>
+        <div class="d-flex flex-column gap-3">
+          ${clients.map((c, idx) => {
+            const taId = `scadWaTa_${c.cliente_id}_${idx}`;
+            const prodsMsg = c.prodotti_messaggio || (c.prodotti_abbinati || []).filter(p => !p.escluso_da_messaggio);
+            const prodsAvviso = c.prodotti_avviso_prezzo || (c.prodotti_abbinati || []).filter(p => p.escluso_da_messaggio);
+            const storeKey = `c_${idx}`;
+
+            const itemsBadges = prodsMsg.map(p => `
+              <div class="p-1.5 px-2 rounded-2 bg-white border d-flex flex-wrap justify-content-between align-items-center gap-2 small mb-1" style="color:#0f172a;">
+                <div>
+                  ${p.codice ? `<span class="badge bg-light text-secondary border me-1 font-monospace">${escH(p.codice)}</span>` : ""}
+                  <strong>${escH(p.nome)}</strong>
+                  <span class="text-muted ms-1" style="font-size:0.72rem;">(${escH(p.motivo)})</span>
+                </div>
+                <div class="d-flex align-items-center gap-1.5">
+                  <span class="badge bg-danger-subtle text-danger border">📅 Scad: ${escH(p.scadenza)}</span>
+                  <span class="badge bg-warning-subtle text-dark border">📦 Disp: ${escH(p.quantita)}</span>
+                  <span class="badge bg-success">€ ${Number(p.prezzo || 0).toFixed(2)}/${escH(p.um)}</span>
+                </div>
+              </div>
+            `).join("");
+
+            const avvisoHtml = prodsAvviso.length > 0 ? `
+              <div class="alert alert-warning py-2 px-3 mb-2 border-warning" style="font-size:0.8rem;">
+                <div class="fw-bold mb-1">
+                  <i class="bi bi-exclamation-triangle-fill me-1"></i>Avviso listino cliente (esclusi dal messaggio preimpostato — puoi fargli un buon prezzo):
+                </div>
+                ${prodsAvviso.map(p => `
+                  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 py-1 border-top border-warning-subtle">
+                    <div>
+                      ${p.codice ? `<span class="badge bg-white text-dark border me-1 font-monospace">${escH(p.codice)}</span>` : ""}
+                      <strong>${escH(p.nome)}</strong>
+                      <span class="text-dark opacity-75 ms-1">· lo lavora già a <strong>€ ${Number(p.prezzo_listino_cliente || 0).toFixed(2)}/${escH(p.um)}</strong> (meno della scadenza € ${Number(p.prezzo || 0).toFixed(2)})</span>
+                    </div>
+                    <div class="d-flex align-items-center gap-1">
+                      <span class="badge bg-danger-subtle text-danger border">📅 ${escH(p.scadenza)}</span>
+                      <span class="badge bg-white text-dark border">📦 ${escH(p.quantita)}</span>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+            ` : "";
+
+            const hasMsg = !!(c.messaggio_whatsapp && c.messaggio_whatsapp.trim());
+            const msgSectionHtml = hasMsg ? `
+              <textarea id="${taId}" rows="4" class="form-control form-control-sm mb-2" style="font-size:0.78rem;">${escH(c.messaggio_whatsapp)}</textarea>
+              <div class="d-flex flex-wrap gap-2">
+                <button type="button" class="btn btn-success btn-sm fw-bold" onclick="openWaWithTextarea('${escH(c.whatsapp_clean)}', '${taId}')">
+                  <i class="bi bi-whatsapp me-1"></i>Invia Messaggio WhatsApp
+                </button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" onclick="copyFromTextarea(this, '${taId}')">
+                  <i class="bi bi-clipboard me-1"></i>Copia Testo
+                </button>
+                <button type="button" class="btn btn-primary btn-sm fw-bold"
+                        onclick="createNormalScadenzeFlyerByKey(this, '${storeKey}')">
+                  <i class="bi bi-grid-3x3-gap-fill me-1"></i>Volantino 4×4 Cliente
+                </button>
+                <button type="button" class="btn btn-warning text-dark btn-sm fw-bold"
+                        onclick="openFastScadenzeFlyerByKey('${storeKey}')">
+                  <i class="bi bi-file-earmark-image me-1"></i>Anteprima PNG
+                </button>
+              </div>
+            ` : `
+              <div class="small text-muted fst-italic mb-2">
+                Nessun prodotto inserito nel messaggio preimpostato perché il cliente li paga già meno nel suo listino: contattalo direttamente per fargli un buon prezzo.
+              </div>
+              <div class="d-flex flex-wrap gap-2">
+                <a href="${escH(c.wa_url || ('https://wa.me/' + (c.whatsapp_clean || '')))}" target="_blank" class="btn btn-outline-success btn-sm fw-bold">
+                  <i class="bi bi-whatsapp me-1"></i>Contatta su WhatsApp per Buon Prezzo
+                </a>
+                <button type="button" class="btn btn-primary btn-sm fw-bold"
+                        onclick="createNormalScadenzeFlyerByKey(this, '${storeKey}')">
+                  <i class="bi bi-grid-3x3-gap-fill me-1"></i>Volantino 4×4 Cliente
+                </button>
+              </div>
+            `;
+
+            const headerBadge = prodsAvviso.length > 0 && !hasMsg
+              ? `<span class="badge bg-warning text-dark"><i class="bi bi-bell-fill me-1"></i>Solo avviso listino (${prodsAvviso.length})</span>`
+              : `<span class="badge bg-warning text-dark">${prodsMsg.length} nel messaggio${prodsAvviso.length > 0 ? ` · ${prodsAvviso.length} avvisi prezzo` : ""}</span>`;
+
+            return `
+              <div class="p-3 rounded-3 border bg-body-tertiary">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <div>
+                    <a href="/clienti/${c.cliente_id}" class="fw-bold text-decoration-none fs-6">${escH(c.cliente_nome)}</a>
+                    <span class="small text-muted ms-1">(${escH(c.zona || "Zona N/D")})</span>
+                  </div>
+                  ${headerBadge}
+                </div>
+                ${itemsBadges ? `<div class="mb-2">${itemsBadges}</div>` : ""}
+                ${avvisoHtml}
+                ${msgSectionHtml}
+              </div>
+            `;
+          }).join("") || '<div class="text-muted small text-center py-4">Nessun cliente abbinato a questi prodotti.</div>'}
+        </div>
+      `;
+    } catch (err) {
+      box.innerHTML = `<div class="alert alert-danger small mb-0">Errore: ${escH(err.message)}</div>`;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  document.getElementById("btnRunScadenzeMatcher")?.addEventListener("click", () => runScadenzeMatching(false));
+  document.getElementById("btnLoadSavedScadenze")?.addEventListener("click", () => runScadenzeMatching(true));
+
+  async function createNormalScadenzeFlyerPayload(btn, clienteNome, items) {
+    if (!items || items.length === 0) {
+      alert("Nessun prodotto in scadenza da inserire nel volantino 4×4.");
+      return;
+    }
+    const orig = btn ? btn.innerHTML : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span>Creazione 4×4...`;
+    }
+    try {
+      const res = await fetch("/api/offerte/crea_volantino_scadenze_veloce", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ cliente_nome: clienteNome, prodotti: items, editor_mode: "normale" })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        window.location.href = data.editor_url || `/beta-volantino/${data.volantino_id}`;
+      } else {
+        alert(data.error || "Errore durante la creazione del volantino 4×4.");
+      }
+    } catch (e) {
+      alert("Errore: " + e.message);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = orig;
+      }
+    }
+  }
+
+  window.createNormalScadenzeFlyerByKey = function(btn, key) {
+    const entry = (window._scadFlyerStore || {})[key];
+    if (!entry) return alert("Dati volantino non trovati. Ricarica l'analisi scadenze e riprova.");
+    createNormalScadenzeFlyerPayload(btn, entry.cliente_nome, entry.prodotti);
+  };
+
+  function openFastScadenzeFlyerWithData(clienteNome, items) {
+    currentScadenzeFlyerPayload = { cliente_nome: clienteNome, prodotti: items, editor_mode: "normale" };
+    document.getElementById("fastFlyerModalTitle").textContent = `⚡ Volantino Veloce Scadenze · ${clienteNome}`;
+    document.getElementById("fastFlyerClientHeader").textContent = clienteNome && clienteNome !== "Tutti i Clienti"
+      ? `Offerta Scadenze per ${clienteNome}`
+      : "Offerta Lampo Prodotti in Scadenza";
+    document.getElementById("fastFlyerSubHeader").textContent = `${items.length} referenze selezionate (griglia 4×4 nell'editor normale)`;
+
+    const grid = document.getElementById("fastFlyerItemsGrid");
+    grid.innerHTML = items.slice(0, 16).map(p => {
+      const imgHtml = p.immagine
+        ? `<img src="${escH(p.immagine)}" style="width:68px;height:68px;object-fit:contain;border-radius:10px;background:#fff;border:1px solid #e2e8f0;padding:3px;">`
+        : `<div class="d-flex align-items-center justify-content-center rounded-3 bg-warning-subtle text-warning-emphasis fw-bold" style="width:68px;height:68px;font-size:1.4rem;">⏳</div>`;
+      return `
+        <div class="col-12 col-md-6">
+          <div class="p-2.5 rounded-3 bg-white border shadow-xs d-flex align-items-center gap-2.5 h-100" style="border-color:#fcd34d !important;">
+            ${imgHtml}
+            <div class="flex-grow-1">
+              ${p.codice ? `<div class="text-muted font-monospace" style="font-size:0.68rem;">Cod: ${escH(p.codice)}</div>` : ""}
+              <div class="fw-bold small" style="color:#0f172a;line-height:1.25;">${escH(p.nome)}</div>
+              <div class="d-flex flex-wrap gap-1 mt-1">
+                <span class="badge bg-danger text-white" style="font-size:0.68rem;">📅 Scad: ${escH(p.scadenza || "Breve")}</span>
+                <span class="badge bg-warning text-dark" style="font-size:0.68rem;">📦 Pz disp: ${escH(p.quantita || "Lim.")}</span>
+              </div>
+              <div class="mt-1 fw-bold text-danger" style="font-size:1.05rem;">
+                ${p.prezzo > 0 ? `€ ${Number(p.prezzo).toFixed(2)} <span class="small text-muted fw-normal">/${escH(p.um || "PZ")}</span>` : "Prezzo Speciale"}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    new bootstrap.Modal(document.getElementById("modalFastScadenzeFlyer")).show();
+  }
+
+  window.openFastScadenzeFlyerByKey = function(key) {
+    const entry = (window._scadFlyerStore || {})[key];
+    if (!entry) return alert("Dati anteprima non trovati. Ricarica l'analisi scadenze e riprova.");
+    openFastScadenzeFlyerWithData(entry.cliente_nome, entry.prodotti);
+  };
+
+  document.getElementById("btnOpenInVolantini3")?.addEventListener("click", async () => {
+    const btn = document.getElementById("btnOpenInVolantini3");
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span>Apertura Editor Normale 4×4...`;
+    try {
+      const res = await fetch("/api/offerte/crea_volantino_scadenze_veloce", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ ...currentScadenzeFlyerPayload, editor_mode: "normale" })
+      });
+      const data = await res.json();
+      if (data.ok) {
+        window.location.href = data.editor_url || `/beta-volantino/${data.volantino_id}`;
+      } else {
+        alert(data.error || "Errore durante la creazione del volantino.");
+      }
+    } catch (e) {
+      alert("Errore: " + e.message);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  });
+
+  document.getElementById("btnDownloadFastFlyerPng")?.addEventListener("click", async () => {
+    const btn = document.getElementById("btnDownloadFastFlyerPng");
+    const cardEl = document.getElementById("fastFlyerCaptureCard");
+    if (!cardEl) return;
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span>Generazione PNG...`;
+    try {
+      if (!window.html2canvas) {
+        await new Promise((resolve, reject) => {
+          const s = document.createElement("script");
+          s.src = "https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js";
+          s.onload = resolve;
+          s.onerror = reject;
+          document.head.appendChild(s);
+        });
+      }
+      const canvas = await window.html2canvas(cardEl, { scale: 2, useCORS: true, backgroundColor: "#fffbeb" });
+      const a = document.createElement("a");
+      const cleanName = (currentScadenzeFlyerPayload.cliente_nome || "Cliente").replace(/[^a-zA-Z0-9_\-]/g, "_");
+      a.href = canvas.toDataURL("image/png");
+      a.download = `Offerta_Scadenze_${cleanName}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch (e) {
+      alert("Errore download PNG: " + e.message);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  });
+
+  // =========================================================================
+  // 3. VOLANTINO PESCE BUILDER (CATALOGO / PDF / TESTO)
+  // =========================================================================
+  const vpCatSearch = document.getElementById("vp-cat-search");
+  vpCatSearch?.addEventListener("input", () => {
+    const q = vpCatSearch.value.trim().toLowerCase();
+    document.querySelectorAll(".vp-cat-item").forEach(el => {
+      const hay = el.getAttribute("data-search") || "";
+      el.style.display = (!q || hay.includes(q)) ? "" : "none";
+    });
+  });
+
+  document.getElementById("btn-vp-select-all")?.addEventListener("click", () => {
+    document.querySelectorAll(".vp-cat-item").forEach(el => {
+      if (el.style.display !== "none") {
+        const chk = el.querySelector(".vp-cat-chk");
+        if (chk) chk.checked = true;
+      }
+    });
+  });
+
+  document.getElementById("btn-create-volantino-pesce")?.addEventListener("click", async function() {
+    const btn = this;
+    const orig = btn.innerHTML;
+    const titolo = (document.getElementById("vp-titolo")?.value || "").trim();
+    const grid = (document.getElementById("vp-grid")?.value || "3x3").trim();
+    const rawTxt = (document.getElementById("vp-raw-text")?.value || "").trim();
+    const pdfFile = document.getElementById("vp-pdf-file")?.files?.[0];
+    const selectedIds = Array.from(document.querySelectorAll(".vp-cat-chk:checked")).map(c => parseInt(c.value, 10));
+
+    if (!pdfFile && !rawTxt && selectedIds.length === 0) {
+      return alert("Carica un PDF, incolla le righe oppure seleziona almeno un prodotto ittico dal catalogo.");
+    }
+
+    btn.disabled = true;
+    btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span>Creazione Volantino Pesce...`;
+    try {
+      let res;
+      if (pdfFile) {
+        const fd = new FormData();
+        fd.append("titolo", titolo);
+        fd.append("grid", grid);
+        fd.append("raw_text", rawTxt);
+        fd.append("pdf_file", pdfFile);
+        res = await fetch("/api/listini/crea_volantino_pesce", { method: "POST", body: fd, credentials: "same-origin" });
+      } else {
+        res = await fetch("/api/listini/crea_volantino_pesce", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ titolo, grid, raw_text: rawTxt, product_ids: selectedIds })
+        });
+      }
+      const data = await res.json();
+      if (data.ok) {
+        window.location.href = data.editor_url || `/beta-volantino/${data.volantino_id}`;
+      } else {
+        alert(data.error || "Errore durante la creazione del Volantino Pesce.");
+      }
+    } catch (e) {
+      alert("Errore: " + e.message);
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  });
+
+  // =========================================================================
+  // 4. ANALIZZATORE VARIAZIONE PREZZI (PDF -> % -> CONFRONTO CONCORRENZA)
+  // =========================================================================
+  function renderVariazioniHistory(storico) {
+    const wrap = document.getElementById("variazioni-history-list");
+    if (!wrap || !Array.isArray(storico)) return;
+    if (storico.length === 0) {
+      wrap.innerHTML = `<span class="small text-muted fst-italic">Nessuna analisi salvata ancora.</span>`;
+      return;
+    }
+    wrap.innerHTML = storico.map(h => `
+      <button type="button" class="btn btn-outline-secondary btn-sm py-0.5 px-2 var-history-btn" data-hid="${escH(h.id)}" style="font-size:0.74rem;">
+        📄 ${escH(h.filename)} (${h.totale_opportunita || 0} opp.)
+      </button>
+    `).join("");
+    wrap.querySelectorAll(".var-history-btn").forEach(b => {
+      b.addEventListener("click", () => loadSavedVariationAnalysis(b.getAttribute("data-hid")));
+    });
+  }
+
+  function renderVariazioniResults(data) {
+    const box = document.getElementById("variazioni-results-box");
+    if (!box) return;
+    if (!data.ok) {
+      box.innerHTML = `<div class="alert alert-warning small mb-0">${escH(data.error || "Nessun dato trovato.")}</div>`;
+      return;
+    }
+    if (data.storico) renderVariazioniHistory(data.storico);
+
+    const clients = data.clienti_recuperabili || [];
+    const prods = data.prodotti_analizzati || [];
+    const noPrice = data.clienti_potenziali_senza_prezzo || [];
+
+    const clientCardsHtml = clients.map((c, idx) => {
+      const taId = `varWaTa_${c.cliente_id}_${idx}`;
+      const prodsRows = (c.prodotti || []).map(pr => {
+        let badgeHtml = `<span class="badge bg-info-subtle text-info-emphasis border">📉 Divario ridotto</span>`;
+        if (pr.stato_opportunita === "battuto") {
+          badgeHtml = `<span class="badge bg-success">🏆 Ora Conveniente (${pr.gap_nuovo_pct > 0 ? "+" : ""}${pr.gap_nuovo_pct}%)</span>`;
+        } else if (pr.stato_opportunita === "vicinissimo") {
+          badgeHtml = `<span class="badge bg-warning text-dark">🎯 Vicinissimo (+${pr.gap_nuovo_pct}%)</span>`;
+        }
+        return `
+          <div class="p-2 rounded-3 bg-white border mb-1.5 small" style="color:#0f172a;">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+              <div>
+                ${pr.codice ? `<code class="me-1">${escH(pr.codice)}</code>` : ""}
+                <strong>${escH(pr.nome)}</strong>
+                <span class="badge bg-light text-dark border ms-1">${pr.variazione_pct > 0 ? "+" : ""}${pr.variazione_pct}%</span>
+              </div>
+              ${badgeHtml}
+            </div>
+            <div class="d-flex flex-wrap gap-3 mt-1 text-muted" style="font-size:0.78rem;">
+              <span>💶 Paga altrove: <strong class="text-dark">€ ${Number(pr.prezzo_cliente || 0).toFixed(2)}</strong></span>
+              <span>📉 Nostro: <s>€ ${Number(pr.nostro_prezzo_vecchio || 0).toFixed(2)}</s> → <strong class="text-primary">€ ${Number(pr.nostro_prezzo_nuovo || 0).toFixed(2)}</strong></span>
+              <span>📏 Divario: prima <strong>${pr.gap_vecchio_eur > 0 ? "+" : ""}€ ${Number(pr.gap_vecchio_eur || 0).toFixed(2)}</strong> → ora <strong>${pr.gap_nuovo_eur > 0 ? "+" : ""}€ ${Number(pr.gap_nuovo_eur || 0).toFixed(2)}</strong></span>
+              <span class="badge bg-light text-secondary border">${escH(pr.fonte || "")}</span>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      return `
+        <div class="p-3 rounded-3 border bg-body-tertiary">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+            <div>
+              <a href="/clienti/${c.cliente_id}" class="fw-bold text-decoration-none fs-6">${escH(c.cliente_nome)}</a>
+              <span class="small text-muted ms-1">(${escH(c.zona || "Zona N/D")})</span>
+            </div>
+            <div class="d-flex gap-1.5">
+              ${c.num_battuti ? `<span class="badge bg-success">${c.num_battuti} Battuti</span>` : ""}
+              ${c.num_vicinissimi ? `<span class="badge bg-warning text-dark">${c.num_vicinissimi} Vicini</span>` : ""}
+              ${c.num_avvicinati ? `<span class="badge bg-info text-dark">${c.num_avvicinati} Avvicinati</span>` : ""}
+            </div>
+          </div>
+          ${prodsRows}
+          <textarea id="${taId}" rows="3" class="form-control form-control-sm mt-2 mb-2" style="font-size:0.78rem;">${escH(c.messaggio_whatsapp || "")}</textarea>
+          <div class="d-flex flex-wrap gap-2">
+            <button type="button" class="btn btn-success btn-sm fw-bold" onclick="openWaWithTextarea('${escH(c.whatsapp_clean || "")}', '${taId}')">
+              <i class="bi bi-whatsapp me-1"></i>Invia Proposta su WhatsApp
+            </button>
+            <button type="button" class="btn btn-outline-secondary btn-sm" onclick="copyFromTextarea(this, '${taId}')">
+              <i class="bi bi-clipboard me-1"></i>Copia Messaggio
+            </button>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    const allProdsTableHtml = `
+      <details class="mt-3 border rounded-3 p-2.5 bg-body-tertiary">
+        <summary class="fw-bold small" style="cursor:pointer;">
+          📋 Dettaglio tutti i prodotti letti dal PDF (${prods.length})
+        </summary>
+        <div class="table-responsive mt-2">
+          <table class="table table-sm align-middle mb-0 small">
+            <thead class="table-light">
+              <tr><th>Codice</th><th>Prodotto</th><th>Variaz. %</th><th>Prima</th><th>Dopo</th><th>Opp.</th></tr>
+            </thead>
+            <tbody>
+              ${prods.map(p => `
+                <tr>
+                  <td class="font-monospace">${escH(p.codice || "-")}</td>
+                  <td>${escH(p.nome)} ${p.trovato_a_catalogo ? '<span class="badge bg-success-subtle text-success">In catalogo</span>' : '<span class="badge bg-secondary-subtle text-secondary">Solo PDF</span>'}</td>
+                  <td><span class="badge ${p.variazione_pct < 0 ? 'bg-success' : 'bg-danger'}">${p.variazione_pct > 0 ? '+' : ''}${p.variazione_pct}%</span></td>
+                  <td>${p.prezzo_vecchio > 0 ? '€ ' + Number(p.prezzo_vecchio).toFixed(2) : '-'}</td>
+                  <td>${p.prezzo_nuovo > 0 ? '<strong>€ ' + Number(p.prezzo_nuovo).toFixed(2) + '</strong>' : '-'}</td>
+                  <td><strong>${p.num_opportunita || 0}</strong></td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    `;
+
+    const noPriceHtml = noPrice.length > 0 ? `
+      <details class="mt-2 border rounded-3 p-2.5 bg-body-tertiary">
+        <summary class="fw-bold small text-muted" style="cursor:pointer;">
+          💡 Altri clienti non lavorati su prodotti in ribasso ma senza prezzo concorrenza registrato (${noPrice.length})
+        </summary>
+        <div class="mt-2 d-flex flex-column gap-1 small">
+          ${noPrice.map(n => `
+            <div>• <a href="/clienti/${n.cliente_id}" class="fw-semibold text-decoration-none">${escH(n.cliente_nome)}</a> — <strong>${escH(n.prodotto_nome)}</strong> (sceso del ${n.variazione_pct}% a € ${Number(n.nostro_prezzo_nuovo || 0).toFixed(2)})</div>
+          `).join("")}
+        </div>
+      </details>
+    ` : "";
+
+    box.innerHTML = `
+      <div class="row g-2 mb-3">
+        <div class="col-6 col-md-3"><div class="var-kpi-box"><div class="small text-muted">Prodotti PDF</div><div class="var-kpi-val text-primary">${data.totale_prodotti_pdf || 0}</div></div></div>
+        <div class="col-6 col-md-3"><div class="var-kpi-box"><div class="small text-muted">Ribassi</div><div class="var-kpi-val text-info">${data.totale_ribassi || 0}</div></div></div>
+        <div class="col-6 col-md-3"><div class="var-kpi-box"><div class="small text-muted">🏆 Battuti</div><div class="var-kpi-val text-success">${data.totale_battuti || 0}</div></div></div>
+        <div class="col-6 col-md-3"><div class="var-kpi-box"><div class="small text-muted">🎯 Vicini (≤${data.soglia_pct || 10}%)</div><div class="var-kpi-val text-warning">${data.totale_vicinissimi || 0}</div></div></div>
+      </div>
+      <div class="d-flex flex-column gap-3">
+        ${clientCardsHtml || '<div class="alert alert-info small mb-0">Nessun cliente con prezzo concorrenza registrato trovato sui prodotti del PDF. Assicurati di avere salvato i prezzi pagati dai clienti nei Listini Clienti o nel Comparatore.</div>'}
+      </div>
+      ${allProdsTableHtml}
+      ${noPriceHtml}
+    `;
+  }
+
+  async function loadSavedVariationAnalysis(hid) {
+    if (!hid) return;
+    const box = document.getElementById("variazioni-results-box");
+    box.innerHTML = `<div class="text-center py-5"><div class="spinner-border text-success mb-2"></div><div class="small fw-bold">Caricamento analisi salvata...</div></div>`;
+    try {
+      const res = await fetch("/api/listini/variazione_prezzi", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ history_id: hid })
+      });
+      const data = await res.json();
+      renderVariazioniResults(data);
+    } catch (e) {
+      box.innerHTML = `<div class="alert alert-danger small mb-0">Errore: ${escH(e.message)}</div>`;
+    }
+  }
+
+  document.querySelectorAll(".var-history-btn").forEach(b => {
+    b.addEventListener("click", () => loadSavedVariationAnalysis(b.getAttribute("data-hid")));
+  });
+
+  const _initVarId = new URLSearchParams(window.location.search).get("var_id");
+  if (_initVarId) {
+    loadSavedVariationAnalysis(_initVarId);
+  }
+
+  document.getElementById("btn-run-variazioni")?.addEventListener("click", async function() {
+    const btn = this;
+    const box = document.getElementById("variazioni-results-box");
+    const rawTxt = (document.getElementById("var-raw-text")?.value || "").trim();
+    const pdfFile = document.getElementById("var-pdf-file")?.files?.[0];
+    const soglia = document.getElementById("var-soglia-pct")?.value || "10";
+
+    if (!pdfFile && !rawTxt) {
+      return alert("Carica il PDF Variazione Prezzi oppure incolla le righe con le percentuali.");
+    }
+
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = `<span class="spinner-border spinner-border-sm me-1"></span>Analisi in corso...`;
+    box.innerHTML = `<div class="text-center py-5"><div class="spinner-border text-success mb-2"></div><div class="small fw-bold">Lettura percentuali e confronto con i prezzi pagati dai clienti...</div></div>`;
+    try {
+      const fd = new FormData();
+      fd.append("raw_text", rawTxt);
+      fd.append("soglia_pct", soglia);
+      if (pdfFile) fd.append("pdf_file", pdfFile);
+
+      const res = await fetch("/api/listini/variazione_prezzi", { method: "POST", body: fd, credentials: "same-origin" });
+      const data = await res.json();
+      renderVariazioniResults(data);
+    } catch (e) {
+      box.innerHTML = `<div class="alert alert-danger small mb-0">Errore: ${escH(e.message)}</div>`;
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = orig;
+    }
+  });
+});
+</script>
+{% endblock %}

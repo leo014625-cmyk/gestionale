@@ -27,6 +27,7 @@ import traceback
 from pathlib import Path
 import requests
 import pdfplumber
+import tempfile
 
 TEMPLATES_DIR = os.path.join(BASE_DIR, "_templates")  # cartella _templates dentro __project_root
 
@@ -6050,6 +6051,9 @@ def api_assegna_giro_visita():
 @app.route('/ordini')
 @login_required
 def ordini_settimanali():
+    tab_arg = (request.args.get('tab') or '').strip().lower()
+    if tab_arg in ('pesce', 'scadenze', 'volantino_pesce', 'variazioni'):
+        return redirect(url_for('listini_hub', tab=tab_arg))
     oggi = datetime.today().date()
     # Calcola il lunedì della settimana corrente
     lunedi_corrente = oggi - timedelta(days=oggi.weekday())
@@ -6614,6 +6618,43 @@ def build_scadenze_beta_layout_pages(items: list, preset_data: dict = None) -> l
     return layout_pages
 
 
+def _save_volantino_beta_record(nome_vol: str, layout_pages: list, tipo_vol: str = 'volantino'):
+    """Salva un VolantinoBeta (ORM con fallback SQL sicuro per PostgreSQL/SQLite)."""
+    layout_str = json.dumps(layout_pages, ensure_ascii=False)
+    saved_id = None
+    if not app.testing:
+        try:
+            nuovo_vol = VolantinoBeta(
+                nome=nome_vol,
+                layout_json=layout_str,
+                tipo=tipo_vol
+            )
+            db.session.add(nuovo_vol)
+            db.session.commit()
+            return nuovo_vol.id
+        except Exception as orm_err:
+            db.session.rollback()
+            print(f"Fallback SQL salvataggio volantino ({tipo_vol}): {orm_err}")
+
+    with get_db() as conn:
+        cur = conn.cursor()
+        try:
+            cur.execute(
+                "INSERT INTO volantino_beta (nome, layout_json, tipo) VALUES (%s, %s, %s) RETURNING id",
+                (nome_vol, layout_str, tipo_vol)
+            )
+        except Exception:
+            conn.rollback()
+            cur.execute(
+                "INSERT INTO volantini_beta (nome, layout_json, tipo) VALUES (%s, %s, %s) RETURNING id",
+                (nome_vol, layout_str, tipo_vol)
+            )
+        row_r = cur.fetchone()
+        saved_id = (row_r["id"] if isinstance(row_r, dict) else row_r[0]) if row_r else getattr(cur, "lastrowid", None)
+        conn.commit()
+    return saved_id
+
+
 @app.route('/api/offerte/crea_volantino_scadenze_veloce', methods=['POST'])
 @login_required
 def api_crea_volantino_scadenze_veloce():
@@ -6634,36 +6675,7 @@ def api_crea_volantino_scadenze_veloce():
 
     if editor_mode != "ai3":
         layout_pages = build_scadenze_beta_layout_pages(prodotti_in)
-        layout_str = json.dumps(layout_pages, ensure_ascii=False)
-        saved_id = None
-        try:
-            nuovo_vol = VolantinoBeta(
-                nome=nome_vol,
-                layout_json=layout_str,
-                tipo='promo_scadenza'
-            )
-            db.session.add(nuovo_vol)
-            db.session.commit()
-            saved_id = nuovo_vol.id
-        except Exception as orm_err:
-            db.session.rollback()
-            print(f"Fallback SQL salvataggio volantino scadenze 4x4: {orm_err}")
-            with get_db() as conn:
-                cur = conn.cursor()
-                try:
-                    cur.execute(
-                        "INSERT INTO volantino_beta (nome, layout_json, tipo) VALUES (%s, %s, %s) RETURNING id",
-                        (nome_vol, layout_str, "promo_scadenza")
-                    )
-                except Exception:
-                    conn.rollback()
-                    cur.execute(
-                        "INSERT INTO volantini_beta (nome, layout_json, tipo) VALUES (%s, %s, %s) RETURNING id",
-                        (nome_vol, layout_str, "promo_scadenza")
-                    )
-                row_r = cur.fetchone()
-                saved_id = (row_r["id"] if isinstance(row_r, dict) else row_r[0]) if row_r else getattr(cur, "lastrowid", None)
-                conn.commit()
+        saved_id = _save_volantino_beta_record(nome_vol, layout_pages, tipo_vol='promo_scadenza')
 
         return jsonify({
             "ok": True,
@@ -6739,6 +6751,396 @@ def api_crea_volantino_scadenze_veloce():
         "editor_mode": "ai3",
         "flyer": flyer,
         "editor_url": f"/volantini-3?id={saved_id}",
+    })
+
+
+def build_pesce_beta_layout_pages(items: list, cols: int = 3, rows: int = 3, titolo_header: str = "OFFERTA PESCE FRESCO & ITTICO") -> list:
+    """Costruisce le pagine JSON per Volantino Pesce nell'Editor Normale (3x3 o 4x4)."""
+    cols = 4 if int(cols or 3) >= 4 else 3
+    rows = 4 if int(rows or 3) >= 4 else 3
+    per_page = cols * rows
+
+    preset_data = {}
+    preset_path = os.path.join(app.root_path, 'preset_default.json')
+    if os.path.exists(preset_path):
+        try:
+            with open(preset_path, 'r', encoding='utf-8') as pf:
+                preset_data = json.load(pf)
+        except Exception:
+            pass
+
+    img_by_id, img_by_code, img_by_name = {}, {}, {}
+    fish_bg_img = ""
+    fish_header_logo = ""
+    try:
+        with get_db() as conn_img:
+            cur_img = conn_img.cursor()
+            cur_img.execute("SELECT id, codice, nome, immagine FROM prodotti WHERE immagine IS NOT NULL AND immagine != ''")
+            for rr in cur_img.fetchall():
+                rd = dict(rr) if isinstance(rr, dict) else {"id": rr[0], "codice": rr[1], "nome": rr[2], "immagine": rr[3]}
+                im = str(rd.get("immagine") or "").strip()
+                if not im:
+                    continue
+                if rd.get("id") is not None:
+                    img_by_id[int(rd["id"])] = im
+                if rd.get("codice"):
+                    ck = str(rd["codice"]).strip().upper()
+                    img_by_code[ck] = im
+                    img_by_code[ck.lstrip("0")] = im
+                if rd.get("nome"):
+                    img_by_name[str(rd["nome"]).strip().upper()] = im
+            try:
+                cur_img.execute("SELECT chiave, valore FROM volantini_impostazioni")
+                imp_map = {r["chiave"]: r["valore"] for r in cur_img.fetchall()}
+                fish_header_logo = imp_map.get("default_header_logo") or ""
+                rules = json.loads(imp_map.get("category_rules") or "[]")
+                for rl in rules:
+                    kw = str(rl.get("keyword") or "").lower()
+                    if any(k in kw for k in ("pesce", "ittic")) and rl.get("sfondo_url"):
+                        fish_bg_img = rl["sfondo_url"]
+                        break
+            except Exception:
+                try:
+                    conn_img.rollback()
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+    pagine_prodotti = []
+    temp_page = []
+    for p in (items or []):
+        prod_id = p.get("prodotto_id") or p.get("id")
+        codice = str(p.get("codice") or p.get("code") or "").strip()
+        nome = str(p.get("nome") or p.get("name") or "Prodotto Ittico").strip()
+        um = str(p.get("um") or "KG").strip().upper() or "KG"
+        try:
+            prezzo_val = float(str(p.get("prezzo") or p.get("price") or 0).replace(",", "."))
+        except Exception:
+            prezzo_val = 0.0
+        prezzo_str = f"€ {prezzo_val:.2f} / {um}" if prezzo_val > 0 else "Prezzo del giorno"
+
+        raw_img = str(p.get("immagine") or p.get("img") or "").strip()
+        if not raw_img:
+            if prod_id is not None:
+                try:
+                    raw_img = img_by_id.get(int(prod_id), "")
+                except Exception:
+                    pass
+            if not raw_img and codice:
+                cu = codice.upper()
+                raw_img = img_by_code.get(cu) or img_by_code.get(cu.lstrip("0")) or ""
+            if not raw_img and nome:
+                raw_img = img_by_name.get(nome.upper(), "")
+
+        if raw_img:
+            img_url = raw_img if raw_img.startswith(("http://", "https://", "/", "data:")) else f"/static/uploads/volantino_prodotti/{raw_img}"
+        else:
+            img_url = ""
+
+        cell_data = {
+            "codice": codice,
+            "titolo": nome,
+            "descrizione": str(p.get("descrizione") or "Pescato fresco / Ittico"),
+            "scadenza": "",
+            "prezzo": prezzo_str,
+            "img": img_url,
+            "imgOriginal": img_url,
+            "imgNoBg": img_url,
+            "useNoBg": "1",
+            "showDesc": "1",
+            "priceSize": "20" if cols == 4 else "22",
+            "priceColor": "#0284c7",
+            "priceBg": "#ffffff",
+            "priceCurrency": "€",
+            "priceWeight": "800",
+            "priceStyle": "base",
+            "layout": "modern-split",
+            "titleSize": "13" if cols == 4 else "15",
+            "titleWeight": "700",
+            "titleSpacing": "0",
+            "titleHeight": "1.18",
+            "codeSize": "9",
+            "descSize": "10",
+            "descItalic": "0",
+            "textUpper": "1",
+            "fontColor": "#0f172a",
+            "borderStyle": "solid",
+            "borderColor": "#bae6fd",
+            "radius": "10",
+            "bgColor": "#ffffff",
+            "bgTransparent": "0",
+            "shadow": "1",
+            "imageZoom": "1.0",
+            "imagePosX": "50",
+            "imagePosY": "50",
+            "imageRadius": "6",
+            "imagePadding": "4",
+            "imageAspect": "contain",
+            "productId": prod_id,
+        }
+        temp_page.append(cell_data)
+        if len(temp_page) == per_page:
+            pagine_prodotti.append(temp_page)
+            temp_page = []
+
+    if temp_page:
+        pagine_prodotti.append(temp_page)
+    if not pagine_prodotti:
+        pagine_prodotti = [[]]
+
+    default_logo = fish_header_logo or preset_data.get('headerImg') or "https://us-east-1.tixte.net/uploads/leonardogiorgini.tixte.co/logo-pregis-bordo.png"
+    g_larghezza = preset_data.get('larghezza', '1250')
+    g_altezza = preset_data.get('altezza', '1750')
+
+    layout_pages = []
+    for p_idx, cells in enumerate(pagine_prodotti):
+        layout_pages.append({
+            "cols": cols,
+            "rows": rows,
+            "gap": 10 if cols == 3 else 8,
+            "larghezza": g_larghezza,
+            "altezza": g_altezza,
+            "padTop": preset_data.get('padTop', '20'),
+            "padBottom": preset_data.get('padBottom', '20'),
+            "padSides": preset_data.get('padSides', '20'),
+            "headerH": preset_data.get('headerH', '120') if p_idx == 0 else "50",
+            "footerH": preset_data.get('footerH', '60'),
+            "headerImg": default_logo if p_idx == 0 else None,
+            "headerTitle": titolo_header if p_idx == 0 else "",
+            "footerImg": None,
+            "cells": cells,
+            "bgImg": fish_bg_img or preset_data.get('bgImg', ''),
+            "bgWidth": preset_data.get('bgWidth', '100'),
+            "bgHeight": preset_data.get('bgHeight', '100'),
+            "bgPosX": preset_data.get('bgPosX', '50'),
+            "bgPosY": preset_data.get('bgPosY', '50'),
+            "cellWidth": "380" if cols == 3 else "285",
+            "cellHeight": "460" if cols == 3 else "360",
+        })
+    return layout_pages
+
+
+# ==============================================================================
+# SEZIONE DEDICATA LISTINI (PESCE LOCALE, SCADENZE, VOLANTINO PESCE, VARIAZIONI PREZZI)
+# ==============================================================================
+@app.route('/listini')
+@login_required
+def listini_hub():
+    active_tab = (request.args.get('tab') or 'pesce').strip().lower()
+    if active_tab not in ('pesce', 'scadenze', 'volantino_pesce', 'variazioni'):
+        active_tab = 'pesce'
+
+    volantini_pesce = []
+    prodotti_pesce_catalogo = []
+    scadenze_count = 0
+    variazioni_storico = []
+
+    fish_species_kw = (
+        "pesc", "ittic", "salmone", "spigola", "branzino", "orata", "polpo",
+        "calamaro", "gamber", "scamp", "seppia", "tonno", "spada", "merluzzo",
+        "baccala", "baccalà", "cozz", "vongol", "mazzancoll", "alice", "alici",
+        "acciugh", "rombo", "sogliola", "moscardin", "totano", "astice", "aragosta"
+    )
+
+    with get_db() as conn:
+        cur = conn.cursor(cursor_factory=RealDictCursor)
+        for tbl in ("volantino_beta", "volantini_beta"):
+            try:
+                cur.execute(f"SELECT id, nome, tipo, thumbnail, creato_il, aggiornato_il FROM {tbl} ORDER BY id DESC LIMIT 80")
+                for r in cur.fetchall():
+                    d = dict(r)
+                    t_low = str(d.get("tipo") or "").lower()
+                    n_low = str(d.get("nome") or "").lower()
+                    if t_low == "promo_pesce" or "pesce" in n_low or "ittic" in n_low:
+                        d["creato_il_str"] = str(d.get("creato_il") or "")[:16]
+                        volantini_pesce.append(d)
+                break
+            except Exception:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+
+        try:
+            cur.execute("""
+                SELECT p.id, p.codice, p.nome, p.prezzo, p.immagine, c.nome AS categoria_nome
+                FROM prodotti p
+                LEFT JOIN categorie c ON c.id = p.categoria_id
+                WHERE COALESCE(p.eliminato, FALSE) = FALSE
+                ORDER BY p.nome ASC
+            """)
+            for r in cur.fetchall():
+                d = dict(r)
+                cat_l = str(d.get("categoria_nome") or "").lower()
+                nom_l = str(d.get("nome") or "").lower()
+                if "ittic" in cat_l or "pesc" in cat_l or any(kw in nom_l for kw in fish_species_kw):
+                    d["is_cat_ittico"] = ("ittic" in cat_l or "pesc" in cat_l)
+                    prodotti_pesce_catalogo.append(d)
+            prodotti_pesce_catalogo.sort(key=lambda x: (0 if x.get("is_cat_ittico") else 1, str(x.get("nome") or "")))
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+
+        try:
+            cur.execute("SELECT COUNT(*) AS n FROM promo_scadenze_prodotti")
+            rc = cur.fetchone()
+            scadenze_count = int((rc["n"] if isinstance(rc, dict) else rc[0]) or 0) if rc else 0
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+
+    try:
+        from ai_agent import get_latest_price_variation_analyses
+        variazioni_storico = get_latest_price_variation_analyses(6)
+    except Exception:
+        variazioni_storico = []
+
+    return render_template(
+        '09_listini/01_listini.html',
+        active_tab=active_tab,
+        volantini_pesce=volantini_pesce,
+        prodotti_pesce_catalogo=prodotti_pesce_catalogo,
+        scadenze_count=scadenze_count,
+        variazioni_storico=variazioni_storico,
+    )
+
+
+@app.route('/api/listini/variazione_prezzi', methods=['POST'])
+@login_required
+def api_listini_variazione_prezzi():
+    from ai_agent import analyze_price_variations, get_price_variation_by_id, get_latest_price_variation_analyses
+
+    if request.content_type and 'multipart/form-data' in request.content_type:
+        raw_text = (request.form.get('raw_text') or '').strip()
+        soglia_pct = request.form.get('soglia_pct', 10.0)
+        pdf_f = request.files.get('pdf_file')
+        if pdf_f and pdf_f.filename:
+            fd, tmp_p = tempfile.mkstemp(suffix=".pdf")
+            os.close(fd)
+            try:
+                pdf_f.save(tmp_p)
+                res = analyze_price_variations(
+                    pdf_path=tmp_p,
+                    raw_text=raw_text,
+                    soglia_pct=soglia_pct,
+                    filename=pdf_f.filename,
+                    save_history=True,
+                )
+            finally:
+                if os.path.exists(tmp_p):
+                    try:
+                        os.remove(tmp_p)
+                    except Exception:
+                        pass
+        else:
+            res = analyze_price_variations(raw_text=raw_text, soglia_pct=soglia_pct, filename="Testo Variazioni", save_history=True)
+    else:
+        data = request.get_json(silent=True) or {}
+        if data.get("history_id"):
+            hist = get_price_variation_by_id(data["history_id"])
+            if not hist:
+                return jsonify({"ok": False, "error": "Analisi salvata non trovata."}), 404
+            hist["storico"] = get_latest_price_variation_analyses(6)
+            return jsonify(hist)
+        res = analyze_price_variations(
+            raw_text=(data.get("raw_text") or "").strip(),
+            items=data.get("items"),
+            soglia_pct=data.get("soglia_pct", 10.0),
+            filename=(data.get("filename") or "Variazione Prezzi").strip(),
+            save_history=True,
+        )
+
+    if res.get("ok"):
+        res["storico"] = get_latest_price_variation_analyses(6)
+        return jsonify(res)
+    return jsonify(res), 400
+
+
+@app.route('/api/listini/crea_volantino_pesce', methods=['POST'])
+@login_required
+def api_listini_crea_volantino_pesce():
+    from ai_agent import extract_products_from_free_text, parse_price_value
+
+    prodotti_in = []
+    titolo = ""
+    cols, rows = 3, 3
+    raw_text = ""
+
+    if request.content_type and 'multipart/form-data' in request.content_type:
+        titolo = (request.form.get('titolo') or '').strip()
+        grid = (request.form.get('grid') or '3x3').strip().lower()
+        raw_text = (request.form.get('raw_text') or '').strip()
+        pdf_f = request.files.get('pdf_file')
+        if pdf_f and pdf_f.filename:
+            fd, tmp_p = tempfile.mkstemp(suffix=".pdf")
+            os.close(fd)
+            try:
+                pdf_f.save(tmp_p)
+                ext_items = extract_products_from_pdf_robust(tmp_p) or []
+                for it in ext_items:
+                    prodotti_in.append({
+                        "codice": it.get("codice") or "",
+                        "nome": it.get("nome") or "",
+                        "prezzo": it.get("prezzo") or 0,
+                        "um": it.get("um") or "KG",
+                    })
+                if not prodotti_in:
+                    with pdfplumber.open(tmp_p) as pdf:
+                        raw_text = ("\n".join((pg.extract_text() or "") for pg in pdf.pages) + "\n" + raw_text).strip()
+            finally:
+                if os.path.exists(tmp_p):
+                    try:
+                        os.remove(tmp_p)
+                    except Exception:
+                        pass
+        if raw_text and not prodotti_in:
+            prodotti_in = extract_products_from_free_text(raw_text, [])
+    else:
+        data = request.get_json(silent=True) or {}
+        titolo = (data.get('titolo') or '').strip()
+        grid = (data.get('grid') or '3x3').strip().lower()
+        raw_text = (data.get('raw_text') or '').strip()
+        prodotti_in = list(data.get('prodotti') or [])
+        product_ids = [int(pid) for pid in (data.get('product_ids') or []) if str(pid).isdigit()]
+        if product_ids:
+            with get_db() as conn:
+                cur = conn.cursor(cursor_factory=RealDictCursor)
+                ph = ",".join(["%s"] * len(product_ids))
+                cur.execute(f"SELECT id, codice, nome, prezzo, immagine FROM prodotti WHERE id IN ({ph})", tuple(product_ids))
+                for r in cur.fetchall():
+                    prodotti_in.append({
+                        "prodotto_id": r["id"],
+                        "codice": r.get("codice") or "",
+                        "nome": r.get("nome") or "",
+                        "prezzo": parse_price_value(r.get("prezzo")),
+                        "um": "KG",
+                        "immagine": r.get("immagine") or "",
+                    })
+        if raw_text and not prodotti_in:
+            prodotti_in = extract_products_from_free_text(raw_text, [])
+
+    if "4" in grid:
+        cols, rows = 4, 4
+
+    if not prodotti_in:
+        return jsonify({"ok": False, "error": "Inserisci almeno un prodotto ittico o selezionalo dal catalogo per creare il Volantino Pesce."}), 400
+
+    oggi_str = datetime.now().strftime("%d/%m/%Y")
+    nome_vol = titolo or f"Volantino Pesce {cols}x{rows} - {oggi_str}"
+    layout_pages = build_pesce_beta_layout_pages(prodotti_in, cols=cols, rows=rows, titolo_header=nome_vol.upper())
+    saved_id = _save_volantino_beta_record(nome_vol, layout_pages, tipo_vol='promo_pesce')
+
+    return jsonify({
+        "ok": True,
+        "volantino_id": saved_id,
+        "nome_volantino": nome_vol,
+        "pages_count": len(layout_pages),
+        "editor_url": f"/beta-volantino/{saved_id}",
     })
 
 

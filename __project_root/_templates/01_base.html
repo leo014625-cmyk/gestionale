@@ -971,6 +971,13 @@
       </li>
 
       <li class="nav-item">
+        <a class="nav-link {% if request.path.startswith('/listini') %}active{% endif %}" href="{{ url_for('listini_hub') }}">
+          <i class="bi bi-tags-fill"></i>
+          <span>Listini &amp; Promo</span>
+        </a>
+      </li>
+
+      <li class="nav-item">
         <a class="nav-link {% if request.path.startswith('/beta-volantini') or request.path.startswith('/beta-volantino') or (request.path.startswith('/volantini') and not request.path.startswith('/volantini-3')) %}active{% endif %}" href="{{ url_for('lista_volantini_beta') }}">
           <i class="bi bi-palette-fill"></i>
           <span>Volantini & Promo</span>
@@ -1107,13 +1114,21 @@
               <span><i class="bi bi-file-earmark-arrow-up-fill text-primary me-2"></i><strong>Carica Ordine PDF Giornaliero</strong></span>
               <span class="badge bg-primary-subtle text-primary">Ordini</span>
             </a>
-            <a href="/ordini?tab=pesce#centro-operativo" class="cmd-palette-item" data-kw="pesce locale ittico offerta whatsapp">
+            <a href="/listini?tab=pesce" class="cmd-palette-item" data-kw="pesce locale ittico offerta whatsapp listini">
               <span><i class="bi bi-water text-info me-2"></i><strong>Match Pesce Locale &amp; Ittico</strong></span>
-              <span class="badge bg-info-subtle text-info">Ittico</span>
+              <span class="badge bg-info-subtle text-info">Listini</span>
             </a>
-            <a href="/ordini?tab=scadenze#centro-operativo" class="cmd-palette-item" data-kw="scadenze lista volantino veloce">
+            <a href="/listini?tab=scadenze" class="cmd-palette-item" data-kw="scadenze lista volantino veloce listini">
               <span><i class="bi bi-hourglass-split text-warning me-2"></i><strong>Lista Scadenze &amp; Volantino Veloce</strong></span>
-              <span class="badge bg-warning-subtle text-warning">Scadenze</span>
+              <span class="badge bg-warning-subtle text-warning">Listini</span>
+            </a>
+            <a href="/listini?tab=volantino_pesce" class="cmd-palette-item" data-kw="volantino pesce ittico promo listino">
+              <span><i class="bi bi-file-earmark-richtext-fill text-primary me-2"></i><strong>Volantino Pesce Promo</strong></span>
+              <span class="badge bg-primary-subtle text-primary">Listini</span>
+            </a>
+            <a href="/listini?tab=variazioni" class="cmd-palette-item" data-kw="variazione prezzi pdf sconti ribassi percentuale recupero clienti">
+              <span><i class="bi bi-percent text-success me-2"></i><strong>Variazione Prezzi PDF &amp; Recupero Clienti</strong></span>
+              <span class="badge bg-success-subtle text-success">Listini</span>
             </a>
             <a href="{{ url_for('clienti') }}" class="cmd-palette-item" data-kw="clienti anagrafica schede crm">
               <span><i class="bi bi-people-fill text-primary me-2"></i><strong>Gestione Clienti</strong></span>
@@ -1187,9 +1202,9 @@
       <i class="bi bi-file-earmark-plus-fill text-primary"></i>
       <span>Ordini PDF</span>
     </a>
-    <a href="/ordini?tab=pesce#centro-operativo" class="mob-nav-item">
-      <i class="bi bi-water text-info"></i>
-      <span>Pesce/Scad.</span>
+    <a href="/listini" class="mob-nav-item {% if request.path.startswith('/listini') %}active{% endif %}">
+      <i class="bi bi-tags-fill text-info"></i>
+      <span>Listini</span>
     </a>
     <a href="{{ url_for('clienti') }}" class="mob-nav-item {% if request.path.startswith('/clienti') %}active{% endif %}">
       <i class="bi bi-people-fill"></i>
@@ -1501,6 +1516,9 @@
           <input class="form-check-input" type="checkbox" role="switch" id="aiAutoExecuteToggle" checked style="cursor:pointer;">
           <label class="form-check-label text-white fw-semibold" for="aiAutoExecuteToggle" style="font-size:0.7rem;cursor:pointer;">⚡ Auto</label>
         </div>
+        <button type="button" id="aiClearHistoryBtn" class="btn btn-sm text-white" title="Nuova conversazione / Pulisci cronologia">
+          <i class="bi bi-arrow-counterclockwise"></i>
+        </button>
         <button type="button" id="aiToggleSettingsBtn" class="btn btn-sm text-white" title="Impostazioni OpenAI API Key">
           <i class="bi bi-gear-fill"></i>
         </button>
@@ -1536,6 +1554,9 @@
     <div class="ai-quick-bar">
       <button type="button" class="ai-quick-chip" data-prompt="prompt_pesce_locale">🐟 Pesce Locale Oggi</button>
       <button type="button" class="ai-quick-chip" data-prompt="prompt_scadenze">⏳ Lista Scadenze</button>
+      <button type="button" class="ai-quick-chip" data-prompt="prompt_variazioni">📉 Variazione Prezzi</button>
+      <button type="button" class="ai-quick-chip" data-prompt="Confronto fatturato questo mese rispetto al mese scorso">📊 Confronto Mese</button>
+      <button type="button" class="ai-quick-chip" data-prompt="Quali consegne e ordini ho domani?">📅 Consegne Domani</button>
       <button type="button" class="ai-quick-chip" data-prompt="prompt_daily_order">📥 Ordine Giornaliero</button>
       <button type="button" class="ai-quick-chip" data-prompt="Mostrami le opportunità per aumentare il fatturato sui clienti questa settimana">🚀 Aumenta Fatturato</button>
       <button type="button" class="ai-quick-chip" data-prompt="prompt_search_product">🔍 Chi lavora prodotto?</button>
@@ -1600,6 +1621,19 @@
       const fileBanner = document.getElementById("aiAttachedFileBanner");
       const fileNameSpan = document.getElementById("aiAttachedFileName");
       const removeFileBtn = document.getElementById("aiRemoveFileBtn");
+      const clearHistoryBtn = document.getElementById("aiClearHistoryBtn");
+      let aiChatHistory = [];
+      const initialWelcomeHtml = messagesArea ? messagesArea.innerHTML : "";
+
+      if (clearHistoryBtn) {
+        clearHistoryBtn.addEventListener("click", () => {
+          aiChatHistory = [];
+          if (messagesArea && initialWelcomeHtml) {
+            messagesArea.innerHTML = initialWelcomeHtml;
+          }
+          if (promptInput) promptInput.focus();
+        });
+      }
 
       // Rileva contesto pagina (es. /clienti/15 o /prodotti)
       function getPageContext() {
@@ -1617,6 +1651,8 @@
           contextLabel.textContent = `📍 Scheda Cliente #${ctx.cliente_id} attiva`;
         } else if (ctx.path.startsWith("/prodotti")) {
           contextLabel.textContent = "📍 Pagina: Catalogo Prodotti Aziendali";
+        } else if (ctx.path.startsWith("/listini")) {
+          contextLabel.textContent = "📍 Pagina: Hub Listini, Scadenze & Variazioni";
         } else if (ctx.path.includes("volantin")) {
           contextLabel.textContent = "📍 Pagina: Gestione & Editor Volantini";
         }
@@ -1707,6 +1743,9 @@
           } else if (p === "prompt_scadenze") {
             promptInput.value = "Lista scadenze: dimmi quali clienti lavorano i prodotti in scadenza e preparami messaggio e volantino veloce";
             promptInput.focus();
+          } else if (p === "prompt_variazioni") {
+            promptInput.value = "Analizza questa variazione prezzi PDF (allega il PDF con la graffetta o incolla le righe prodotto + %): ";
+            promptInput.focus();
           } else if (p === "prompt_daily_order") {
             promptInput.value = "Ordine di oggi per ";
             promptInput.focus();
@@ -1731,8 +1770,22 @@
         }
       });
 
+      function escapeAiHtml(str) {
+        return String(str || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
       function formatMarkdown(text) {
-        return (text || "")
+        let safe = escapeAiHtml(text || "");
+        safe = safe.replace(/\[([^\]]+)\]\(((?:\/|https?:\/\/)[^\s)]+)\)/g, (m, label, url) => {
+          const isExt = /^https?:\/\//i.test(url);
+          return `<a href="${url}" class="text-primary fw-semibold text-decoration-underline"${isExt ? ' target="_blank" rel="noopener noreferrer"' : ""}>${label}</a>`;
+        });
+        return safe
           .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
           .replace(/`(.*?)`/g, "<code>$1</code>")
           .replace(/\n/g, "<br>");
@@ -1932,7 +1985,7 @@
         const file = fileInput.files && fileInput.files[0] ? fileInput.files[0] : null;
         if (!text && !file) return;
 
-        const userLabel = file ? `${text ? text + "<br>" : ""}<span class="badge bg-light text-dark mt-1"><i class="bi bi-paperclip"></i> ${file.name}</span>` : formatMarkdown(text);
+        const userLabel = file ? `${text ? formatMarkdown(text) + "<br>" : ""}<span class="badge bg-light text-dark mt-1"><i class="bi bi-paperclip"></i> ${escapeAiHtml(file.name)}</span>` : formatMarkdown(text);
         appendMessage("user", userLabel);
 
         promptInput.value = "";
@@ -1943,19 +1996,21 @@
 
         try {
           const autoExec = document.getElementById("aiAutoExecuteToggle")?.checked ?? true;
+          const historyPayload = aiChatHistory.slice(-16);
           let res;
           if (file) {
             const fd = new FormData();
             fd.append("message", text);
             fd.append("auto_execute", autoExec ? "true" : "false");
             fd.append("page_context", JSON.stringify(getPageContext()));
+            fd.append("history", JSON.stringify(historyPayload));
             fd.append("file", file);
             res = await fetch("/api/ai-agent/chat", { method: "POST", body: fd });
           } else {
             res = await fetch("/api/ai-agent/chat", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ message: text, auto_execute: autoExec, page_context: getPageContext() })
+              body: JSON.stringify({ message: text, auto_execute: autoExec, page_context: getPageContext(), history: historyPayload })
             });
           }
 
@@ -1963,8 +2018,20 @@
           loadingEl.remove();
 
           if (!data.ok) {
-            appendMessage("bot", `⚠️ ${data.error || "Si è verificato un errore."}`);
+            appendMessage("bot", `⚠️ ${escapeAiHtml(data.error || "Si è verificato un errore.")}`);
             return;
+          }
+
+          const userHistText = text || (file ? `[Allegato ${file.name}]` : "");
+          const assistantHistText = ((data.auto_executed && data.auto_executed.message) || data.reply || "").slice(0, 1200);
+          if (userHistText) {
+            aiChatHistory.push({ role: "user", content: userHistText });
+          }
+          if (assistantHistText) {
+            aiChatHistory.push({ role: "assistant", content: assistantHistText });
+          }
+          if (aiChatHistory.length > 16) {
+            aiChatHistory = aiChatHistory.slice(-16);
           }
 
           if (data.auto_executed && data.auto_executed.ok) {
@@ -1978,7 +2045,7 @@
                 </div>
                 <div class="mb-2">${formatMarkdown(ae.message || data.reply || "Modifica applicata con successo.")}</div>
                 <div class="d-flex gap-2 flex-wrap">
-                  ${ae.redirect_url ? `<a href="${ae.redirect_url}" class="btn btn-success btn-sm fw-semibold">${ae.redirect_label || "Vai alla pagina"}</a>` : ""}
+                  ${ae.redirect_url ? `<a href="${ae.redirect_url}" class="btn btn-success btn-sm fw-semibold">${escapeAiHtml(ae.redirect_label || "Vai alla pagina")}</a>` : ""}
                   <button type="button" class="btn btn-outline-success btn-sm" onclick="window.location.reload()">🔄 Aggiorna Pagina Corrente</button>
                 </div>
               </div>
@@ -2002,6 +2069,9 @@
           }
           if (data.revenue_opportunities) {
             renderRevenueOpportunitiesCard(data.revenue_opportunities);
+          }
+          if (data.price_variations) {
+            renderPriceVariationsCard(data.price_variations);
           }
           if (data.pending_action) {
             renderPendingActionCard(data.pending_action);
@@ -2138,7 +2208,7 @@
         card.innerHTML = `
           <div class="ai-preview-header">
             <span><i class="bi bi-water text-info me-1"></i>Clienti Target Pesce Locale (${clients.length})</span>
-            <a href="/ordini?tab=pesce#centro-operativo" class="badge bg-primary text-white text-decoration-none">Apri Pannello Completo</a>
+            <a href="/listini?tab=pesce" class="badge bg-primary text-white text-decoration-none">Apri Pannello Completo</a>
           </div>
           <div style="max-height: 360px; overflow-y: auto;">${rowsHtml || '<div class="p-3 text-muted small">Nessun cliente abbinato.</div>'}</div>
         `;
@@ -2197,7 +2267,7 @@
             <span><i class="bi bi-hourglass-split text-warning me-1"></i>Clienti per Lista Scadenze (${clients.length})</span>
             <div class="d-flex gap-1 align-items-center">
               ${(sm.scadenze_items || []).length > 0 ? `<button type="button" class="btn btn-primary btn-sm py-0 px-2" style="font-size:0.7rem;" onclick="createAiFastScadenzeFlyerByKey(this, '${batchId}_all')"><i class="bi bi-grid-3x3-gap-fill me-1"></i>Volantino 4×4</button>` : ""}
-              <a href="/ordini?tab=scadenze#centro-operativo" class="badge bg-secondary text-white text-decoration-none">Pannello</a>
+              <a href="/listini?tab=scadenze" class="badge bg-secondary text-white text-decoration-none">Pannello</a>
             </div>
           </div>
           <div style="max-height: 360px; overflow-y: auto;">${rowsHtml || '<div class="p-3 text-muted small">Nessun cliente abbinato.</div>'}</div>
@@ -2232,6 +2302,62 @@
             <span><i class="bi bi-rocket-takeoff-fill text-primary me-1"></i>Opportunità Aumento Fatturato (${ro.totale_opportunita})</span>
           </div>
           <div style="max-height: 360px; overflow-y: auto;">${rowsHtml}</div>
+        `;
+        messagesArea.appendChild(card);
+        messagesArea.scrollTop = messagesArea.scrollHeight;
+      }
+
+      function renderPriceVariationsCard(pv) {
+        const card = document.createElement("div");
+        card.className = "ai-preview-card";
+        const clients = pv.clienti_recuperabili || [];
+        const stateBadges = {
+          battuto: `<span class="badge bg-success-subtle text-success">BATTUTO</span>`,
+          vicinissimo: `<span class="badge bg-warning-subtle text-warning-emphasis">VICINISSIMO</span>`,
+          avvicinato: `<span class="badge bg-info-subtle text-info">AVVICINATO</span>`
+        };
+        const rowsHtml = clients.slice(0, 20).map(c => {
+          const prodsHtml = (c.prodotti || []).slice(0, 5).map(pr => {
+            const badge = stateBadges[pr.stato_opportunita] || stateBadges.avvicinato;
+            const cod = pr.codice ? `<code>${escapeAiHtml(pr.codice)}</code> ` : "";
+            const gapInfo = pr.stato_opportunita === "battuto"
+              ? `batte di € ${Math.abs(Number(pr.gap_nuovo_eur || 0)).toFixed(2)}`
+              : `dist. € ${Math.abs(Number(pr.gap_nuovo_eur || 0)).toFixed(2)} (+${Number(pr.gap_nuovo_pct || 0).toFixed(1)}%)`;
+            return `
+              <div class="mt-1 p-1 rounded bg-light" style="font-size:0.74rem;">
+                <div>${badge} ${cod}<strong>${escapeAiHtml(pr.nome)}</strong> <span class="text-danger fw-semibold">${Number(pr.variazione_pct || 0).toFixed(1)}%</span></div>
+                <div class="text-muted">Paga: <strong>€ ${Number(pr.prezzo_cliente || 0).toFixed(2)}</strong> · Nostro: <s>€ ${Number(pr.nostro_prezzo_vecchio || 0).toFixed(2)}</s> → <strong class="text-primary">€ ${Number(pr.nostro_prezzo_nuovo || 0).toFixed(2)}</strong> (${gapInfo})</div>
+              </div>
+            `;
+          }).join("");
+          const msgEnc = encodeURIComponent(c.messaggio_whatsapp || "");
+          return `
+            <div class="p-2 border-bottom">
+              <div class="d-flex justify-content-between align-items-center gap-1 flex-wrap">
+                <a href="/clienti/${c.cliente_id}" class="fw-bold text-decoration-none">${escapeAiHtml(c.cliente_nome)} <span class="text-muted small">(${escapeAiHtml(c.zona || "N/D")})</span></a>
+                <div class="d-flex gap-1">
+                  ${c.num_battuti ? `<span class="badge bg-success">${c.num_battuti} battuti</span>` : ""}
+                  ${c.num_vicinissimi ? `<span class="badge bg-warning text-dark">${c.num_vicinissimi} vicini</span>` : ""}
+                  ${c.num_avvicinati ? `<span class="badge bg-info text-dark">${c.num_avvicinati} avvic.</span>` : ""}
+                </div>
+              </div>
+              ${prodsHtml}
+              <div class="d-flex gap-1 mt-2">
+                ${c.wa_url ? `<a href="${c.wa_url}" target="_blank" rel="noopener noreferrer" class="btn btn-success btn-sm py-0 px-2 fw-bold" style="font-size:0.74rem;"><i class="bi bi-whatsapp me-1"></i>WhatsApp</a>` : ""}
+                <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" style="font-size:0.74rem;" onclick="copyAiMsgText(this, '${msgEnc}')">
+                  <i class="bi bi-clipboard me-1"></i>Copia Msg
+                </button>
+              </div>
+            </div>
+          `;
+        }).join("");
+        const tabHref = pv.history_id ? `/listini?tab=variazioni&var_id=${encodeURIComponent(pv.history_id)}` : "/listini?tab=variazioni";
+        card.innerHTML = `
+          <div class="ai-preview-header">
+            <span><i class="bi bi-percent text-success me-1"></i>Variazione Prezzi: ${Number(pv.totale_clienti_recuperabili || clients.length)} Clienti (${Number(pv.totale_battuti || 0)} battuti, ${Number(pv.totale_vicinissimi || 0)} vicini)</span>
+            <a href="${tabHref}" class="badge bg-primary text-white text-decoration-none">Apri Variazioni</a>
+          </div>
+          <div style="max-height: 380px; overflow-y: auto;">${rowsHtml || '<div class="p-3 text-muted small">Nessun cliente recuperabile trovato rispetto ai prezzi attuali registrati.</div>'}</div>
         `;
         messagesArea.appendChild(card);
         messagesArea.scrollTop = messagesArea.scrollHeight;

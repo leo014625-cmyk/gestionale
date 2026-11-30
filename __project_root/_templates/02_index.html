@@ -272,48 +272,61 @@
     </div>
   </div>
 
-  <!-- Acceleratore Vendite Giornaliero (Ordini PDF • Pesce Locale • Scadenze) -->
+  <!-- Acceleratore Vendite Giornaliero & Hub Listini -->
   <div class="d-flex align-items-center justify-content-between mb-3">
     <h5 class="mb-0 fw-bold text-uppercase text-muted small" style="letter-spacing: 0.08em;">
-      <i class="bi bi-lightning-charge-fill text-warning me-1"></i>Operatività Giornaliera &amp; Aumento Fatturato
+      <i class="bi bi-lightning-charge-fill text-warning me-1"></i>Operatività Giornaliera &amp; Listini
     </h5>
   </div>
   <div class="row g-3 mb-4">
-    <div class="col-12 col-md-4">
+    <div class="col-12 col-md-6 col-xl-3">
       <a href="/ordini?tab=ordine#centro-operativo" class="bento-accel-card bento-accel-primary">
         <div class="bento-accel-icon bg-primary text-white">
           <i class="bi bi-file-earmark-arrow-up-fill"></i>
         </div>
         <div class="flex-grow-1">
-          <span class="badge bg-primary-subtle text-primary mb-1" style="font-size: 0.67rem;">DA CELLULARE / PDF / CHAT</span>
-          <h6 class="fw-bold mb-1">1. Carica Ordini Giornalieri</h6>
-          <div class="small text-muted">Aggiorna prodotti lavorati, fatturato e proponi articoli abituali mancanti.</div>
+          <span class="badge bg-primary-subtle text-primary mb-1" style="font-size: 0.67rem;">DA CELLULARE / PDF</span>
+          <h6 class="fw-bold mb-1">1. Ordini Giornalieri</h6>
+          <div class="small text-muted">Aggiorna prodotti lavorati, fatturato e proponi mancanti.</div>
         </div>
         <i class="bi bi-arrow-up-right text-muted"></i>
       </a>
     </div>
-    <div class="col-12 col-md-4">
-      <a href="/ordini?tab=pesce#centro-operativo" class="bento-accel-card bento-accel-info">
+    <div class="col-12 col-md-6 col-xl-3">
+      <a href="{{ url_for('listini_hub', tab='pesce') }}" class="bento-accel-card bento-accel-info">
         <div class="bento-accel-icon bg-info text-dark">
           <i class="bi bi-water"></i>
         </div>
         <div class="flex-grow-1">
-          <span class="badge bg-info-subtle text-info-emphasis mb-1" style="font-size: 0.67rem;">MATCHING AUTOMATICO</span>
-          <h6 class="fw-bold mb-1">2. Lista Pesce Locale &amp; Ittico</h6>
-          <div class="small text-muted">Incolla il pesce di oggi: scopri chi lo lavora e invia WhatsApp pronto.</div>
+          <span class="badge bg-info-subtle text-info-emphasis mb-1" style="font-size: 0.67rem;">LISTINI • ITTICO</span>
+          <h6 class="fw-bold mb-1">2. Pesce Locale &amp; Volantino</h6>
+          <div class="small text-muted">Abbina clienti ittico, invia WhatsApp o crea il Volantino Pesce.</div>
         </div>
         <i class="bi bi-arrow-up-right text-muted"></i>
       </a>
     </div>
-    <div class="col-12 col-md-4">
-      <a href="/ordini?tab=scadenze#centro-operativo" class="bento-accel-card bento-accel-warning">
+    <div class="col-12 col-md-6 col-xl-3">
+      <a href="{{ url_for('listini_hub', tab='scadenze') }}" class="bento-accel-card bento-accel-warning">
         <div class="bento-accel-icon bg-warning text-dark">
           <i class="bi bi-hourglass-split"></i>
         </div>
         <div class="flex-grow-1">
-          <span class="badge bg-warning-subtle text-warning-emphasis mb-1" style="font-size: 0.67rem;">MESSAGGIO + VOLANTINO VELOCE</span>
-          <h6 class="fw-bold mb-1">3. Lista Scadenze per Cliente</h6>
-          <div class="small text-muted">Abbina i lotti in scadenza ai clienti e crea messaggio o volantino su misura.</div>
+          <span class="badge bg-warning-subtle text-warning-emphasis mb-1" style="font-size: 0.67rem;">LISTINI • SCADENZE</span>
+          <h6 class="fw-bold mb-1">3. Scadenze &amp; Griglia 4×4</h6>
+          <div class="small text-muted">Abbina i lotti ai clienti, filtra i prezzi e crea il 4×4.</div>
+        </div>
+        <i class="bi bi-arrow-up-right text-muted"></i>
+      </a>
+    </div>
+    <div class="col-12 col-md-6 col-xl-3">
+      <a href="{{ url_for('listini_hub', tab='variazioni') }}" class="bento-accel-card bento-accel-primary">
+        <div class="bento-accel-icon bg-success text-white">
+          <i class="bi bi-graph-down-arrow"></i>
+        </div>
+        <div class="flex-grow-1">
+          <span class="badge bg-success-subtle text-success mb-1" style="font-size: 0.67rem;">LISTINI • CONCORRENZA</span>
+          <h6 class="fw-bold mb-1">4. Variazione Prezzi PDF</h6>
+          <div class="small text-muted">Leggi le % e scopri su quali clienti batti o avvicini i prezzi.</div>
         </div>
         <i class="bi bi-arrow-up-right text-muted"></i>
       </a>
@@ -323,6 +336,12 @@
   <!-- Quick Nav Grid -->
   <h5 class="mb-3 fw-bold text-uppercase tracking-wider text-muted small">Accesso Rapido</h5>
   <div class="row g-3 mb-5">
+    <div class="col-6 col-md-4 col-lg-3 col-xl-2">
+      <a href="{{ url_for('listini_hub') }}" class="quick-action-btn h-100">
+        <i class="bi bi-tags-fill text-info"></i>
+        <span>Listini &amp; Promo</span>
+      </a>
+    </div>
     <div class="col-6 col-md-4 col-lg-3 col-xl-2">
       <a href="{{ url_for('clienti') }}" class="quick-action-btn h-100">
         <i class="bi bi-people text-primary"></i>
