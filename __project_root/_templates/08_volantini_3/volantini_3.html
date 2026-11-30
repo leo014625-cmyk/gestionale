@@ -227,7 +227,7 @@
     box-shadow: 0 22px 55px rgba(15, 23, 42, 0.22);
     display: flex;
     flex-direction: column;
-    padding: 20px 24px 14px 24px;
+    padding: 20px 24px 20px 24px;
     font-family: 'Plus Jakarta Sans', sans-serif;
     transition: all 0.25s ease;
 
@@ -836,30 +836,6 @@
   .v3-page[data-grid="2x3"] .v3-cell.v3-col-span-2 .v3-cell-title { font-size: 1.36rem; }
   .v3-page[data-grid="2x3"] .v3-sp-int { font-size: 2.68rem; }
   .v3-page[data-grid="2x3"] .v3-sp-dec { font-size: 1.12rem; }
-
-  /* ==========================================================================
-     3. FOOTER PULITO (SOLO NUMERO PAGINA CENTRALE SEMPLICE)
-     ========================================================================== */
-  .v3-pregis-footer {
-    position: relative;
-    z-index: 2;
-    flex: 0 0 auto;
-    height: 22px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    margin-top: 8px;
-    padding-top: 0;
-    font-size: 0.84rem;
-    color: var(--v3-text-muted);
-  }
-  .v3-footer-pagenum {
-    font-weight: 700;
-    padding: 1px 10px;
-    color: var(--v3-text-main);
-    min-width: 28px;
-    text-align: center;
-  }
 
   /* ==========================================================================
      INSPECTOR SINGOLA CASELLA & LISTA SCAMBIO POSIZIONI (PANNELLO SINISTRO)
@@ -2467,10 +2443,6 @@ document.addEventListener("DOMContentLoaded", () => {
             ${cellsHtml}
           </div>
         </div>
-
-        <footer class="v3-pregis-footer">
-          <span class="v3-footer-pagenum" contenteditable="true" data-page-num="${pIdx}">${escapeV3Html(page.page_number || (pIdx + 1))}</span>
-        </footer>
       `;
 
       zoomShell.appendChild(pageEl);
@@ -2488,13 +2460,6 @@ document.addEventListener("DOMContentLoaded", () => {
       el.addEventListener("blur", () => {
         const k = el.getAttribute("data-global");
         flyerData[k] = el.innerText.trim();
-      });
-    });
-
-    canvasContainer.querySelectorAll("[data-page-num]").forEach(el => {
-      el.addEventListener("blur", () => {
-        const idx = parseInt(el.getAttribute("data-page-num"), 10);
-        if (flyerData.pages[idx]) flyerData.pages[idx].page_number = el.innerText.trim();
       });
     });
 
