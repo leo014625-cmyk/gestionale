@@ -1281,6 +1281,19 @@
             </div>
           </div>
 
+          <!-- Dimensione Foto (Zoom salvato per codice prodotto) -->
+          <div class="p-2 rounded-2 border bg-white">
+            <div class="d-flex justify-content-between align-items-center mb-1">
+              <span class="text-muted fw-bold" style="font-size: 0.68rem;">Dimensione Foto</span>
+              <div class="d-flex align-items-center gap-1">
+                <span id="v3CellZoomVal" class="badge bg-primary-subtle text-primary-emphasis" style="font-size: 0.66rem;">1.00x</span>
+                <button type="button" id="v3CellZoomResetBtn" class="btn btn-outline-secondary btn-sm py-0 px-1" style="font-size: 0.62rem;" title="Ripristina zoom 1.0x">1.0x</button>
+              </div>
+            </div>
+            <input type="range" id="v3CellImageZoom" class="form-range" min="0.5" max="3.0" step="0.05" value="1.0">
+            <div class="text-muted" style="font-size: 0.62rem;">Salvata automaticamente per codice prodotto</div>
+          </div>
+
           <!-- Dimensioni singola casella -->
           <div class="btn-group btn-group-sm w-100" role="group">
             <button type="button" class="btn btn-outline-secondary v3-csize-btn" data-rs="1" data-cs="1" style="font-size: 0.68rem;">1x1</button>
@@ -1733,6 +1746,9 @@ document.addEventListener("DOMContentLoaded", () => {
   const cellPriceColorInput = document.getElementById("v3CellPriceColor");
   const cellBgColorInput = document.getElementById("v3CellBgColor");
   const cellTitleColorInput = document.getElementById("v3CellTitleColor");
+  const cellImageZoomInput = document.getElementById("v3CellImageZoom");
+  const cellZoomValEl = document.getElementById("v3CellZoomVal");
+  const cellZoomResetBtn = document.getElementById("v3CellZoomResetBtn");
   const swapSelectA = document.getElementById("v3SwapSelectA");
   const swapSelectB = document.getElementById("v3SwapSelectB");
   const swapNowBtn = document.getElementById("v3SwapNowBtn");
@@ -1747,6 +1763,50 @@ document.addEventListener("DOMContentLoaded", () => {
   let pendingSwapFlatIdx = null;
   let dragFromFlatIdx = null;
   let currentZoomPct = 85;
+  const _v3ZoomSaveTimers = {};
+
+  function persistV3ProductImageZoom(item, immediate = false) {
+    if (!item) return;
+    const cod = String(item.codice || "").trim();
+    const tit = String(item.titolo || item.nome_originale || "").trim();
+    const isSyntheticCode = /^400\d{2}$/.test(cod);
+    if ((!cod || isSyntheticCode) && (!tit || tit === "Prodotto" || tit === "Nuovo Articolo")) {
+      return;
+    }
+
+    const imgSrc = String(item.immagine || "").trim();
+    const payload = {
+      codice: isSyntheticCode ? "" : cod,
+      titolo: tit,
+      imageZoom: Number(Number(item.imageZoom || 1.0).toFixed(2)),
+      imagePosX: item.imagePosX !== undefined && item.imagePosX !== null ? parseInt(item.imagePosX, 10) : 50,
+      imagePosY: item.imagePosY !== undefined && item.imagePosY !== null ? parseInt(item.imagePosY, 10) : 50,
+      image_src: imgSrc,
+    };
+
+    const key = ((payload.codice || payload.titolo) || "default").toUpperCase();
+    if (_v3ZoomSaveTimers[key]) {
+      clearTimeout(_v3ZoomSaveTimers[key]);
+      delete _v3ZoomSaveTimers[key];
+    }
+
+    const sendReq = () => {
+      fetch("/api/salva_dimensione_immagine_prodotto", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).catch(() => {});
+    };
+
+    if (immediate) {
+      sendReq();
+    } else {
+      _v3ZoomSaveTimers[key] = setTimeout(() => {
+        delete _v3ZoomSaveTimers[key];
+        sendReq();
+      }, 300);
+    }
+  }
 
   function escapeV3Html(str) {
     return String(str || "")
@@ -2119,6 +2179,10 @@ document.addEventListener("DOMContentLoaded", () => {
         d.classList.toggle("active", (d.dataset.tcolor || "") === (item.title_color || ""));
       });
 
+      const currImgZoom = Math.max(0.5, Math.min(3.0, Number(item.imageZoom || 1.0) || 1.0));
+      if (cellImageZoomInput) cellImageZoomInput.value = currImgZoom.toFixed(2);
+      if (cellZoomValEl) cellZoomValEl.textContent = `${currImgZoom.toFixed(2)}x`;
+
       const rs = String(item.row_span || 1);
       const cs = String(item.col_span || 1);
       document.querySelectorAll(".v3-csize-btn").forEach(b => {
@@ -2313,7 +2377,9 @@ document.addEventListener("DOMContentLoaded", () => {
         const gRow = parseInt(item.grid_row || 0, 10);
         const gCol = parseInt(item.grid_col || 0, 10);
         const isRed = Boolean(item.is_red_price);
-        const zoom = item.imageZoom || 1.0;
+        const zoom = Number(item.imageZoom || 1.0) || 1.0;
+        const posX = item.imagePosX !== undefined && item.imagePosX !== null ? item.imagePosX : 50;
+        const posY = item.imagePosY !== undefined && item.imagePosY !== null ? item.imagePosY : 50;
 
         const hasCustomBg = Boolean(item.card_bg);
         let cellStyleParts = [];
@@ -2363,7 +2429,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const safeUm = escapeV3Html(item.um || "al KG");
 
         const imgHtml = item.immagine
-          ? `<img src="${escapeV3Html(item.immagine)}" alt="${safeTitolo}" style="transform: scale(${zoom});" crossorigin="anonymous">`
+          ? `<img src="${escapeV3Html(item.immagine)}" alt="${safeTitolo}" style="transform: scale(${zoom}); object-position: ${posX}% ${posY}%;" crossorigin="anonymous">`
           : `<div class="v3-no-photo-box">
                <i class="bi bi-camera-fill fs-5 d-block mb-1 text-danger"></i>
                Clicca per foto o usa<br><strong>Auto-Trova Foto AI</strong>
@@ -2490,6 +2556,28 @@ document.addEventListener("DOMContentLoaded", () => {
           const f = fEl.getAttribute("data-field");
           item[f] = fEl.innerText.trim();
           syncInspectorAndOrderPanel();
+          if ((f === "codice" || f === "titolo") && item.immagine) {
+            if (String(item.immagine).includes("/static/uploads/volantino_prodotti/")) {
+              persistV3ProductImageZoom(item, true);
+            } else {
+              fetch("/api/salva_immagine_db", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  image_src: item.immagine,
+                  codice: /^400\d{2}$/.test(String(item.codice || "").trim()) ? "" : (item.codice || ""),
+                  titolo: item.titolo || "",
+                  imageZoom: Number(Number(item.imageZoom || 1.0).toFixed(2)),
+                  imagePosX: item.imagePosX ?? 50,
+                  imagePosY: item.imagePosY ?? 50
+                })
+              }).then(r => r.json()).then(d => {
+                if (d.status === "ok" && d.url) {
+                  item.immagine = d.url;
+                }
+              }).catch(() => {});
+            }
+          }
         });
       });
 
@@ -2514,9 +2602,11 @@ document.addEventListener("DOMContentLoaded", () => {
             item.is_red_price = !item.is_red_price;
             item.price_color = item.is_red_price ? "#dc2626" : "";
           } else if (act === "zoom-in") {
-            item.imageZoom = Math.min(2.2, (item.imageZoom || 1.0) + 0.12);
+            item.imageZoom = Math.min(3.0, Math.round((((Number(item.imageZoom) || 1.0) + 0.1) * 100)) / 100);
+            persistV3ProductImageZoom(item, true);
           } else if (act === "zoom-out") {
-            item.imageZoom = Math.max(0.5, (item.imageZoom || 1.0) - 0.12);
+            item.imageZoom = Math.max(0.5, Math.round((((Number(item.imageZoom) || 1.0) - 0.1) * 100)) / 100);
+            persistV3ProductImageZoom(item, true);
           } else if (act === "del") {
             flyerData.pages[pIdx].items.splice(iIdx, 1);
             selectedTarget = null;
@@ -2604,6 +2694,37 @@ document.addEventListener("DOMContentLoaded", () => {
       renderFlyer();
     });
   });
+  if (cellImageZoomInput) {
+    cellImageZoomInput.addEventListener("input", () => {
+      const item = getSelectedItem();
+      if (!item || !selectedTarget) return;
+      const zVal = Math.max(0.5, Math.min(3.0, Math.round((parseFloat(cellImageZoomInput.value || "1.0") || 1.0) * 100) / 100));
+      item.imageZoom = zVal;
+      if (cellZoomValEl) cellZoomValEl.textContent = `${zVal.toFixed(2)}x`;
+      const activeImg = canvasContainer.querySelector(`.v3-cell[data-pidx="${selectedTarget.pIdx}"][data-iidx="${selectedTarget.iIdx}"] .v3-cell-img-area img`);
+      if (activeImg) {
+        activeImg.style.transform = `scale(${zVal})`;
+      }
+      persistV3ProductImageZoom(item, false);
+    });
+    cellImageZoomInput.addEventListener("change", () => {
+      const item = getSelectedItem();
+      if (!item) return;
+      const zVal = Math.max(0.5, Math.min(3.0, Math.round((parseFloat(cellImageZoomInput.value || "1.0") || 1.0) * 100) / 100));
+      item.imageZoom = zVal;
+      if (cellZoomValEl) cellZoomValEl.textContent = `${zVal.toFixed(2)}x`;
+      persistV3ProductImageZoom(item, true);
+    });
+  }
+  if (cellZoomResetBtn) {
+    cellZoomResetBtn.addEventListener("click", () => {
+      const item = getSelectedItem();
+      if (!item) return;
+      item.imageZoom = 1.0;
+      renderFlyer();
+      persistV3ProductImageZoom(item, true);
+    });
+  }
   document.querySelectorAll(".v3-csize-btn").forEach(btn => {
     btn.addEventListener("click", () => {
       const item = getSelectedItem();
@@ -2851,7 +2972,9 @@ document.addEventListener("DOMContentLoaded", () => {
             um: "al KG",
             categoria: prod.categoria || "OFFERTE",
             immagine: prod.immagine || "",
-            imageZoom: 1.0,
+            imageZoom: parseFloat(prod.imageZoom || 1.0) || 1.0,
+            imagePosX: prod.imagePosX !== undefined && prod.imagePosX !== null ? parseInt(prod.imagePosX, 10) : 50,
+            imagePosY: prod.imagePosY !== undefined && prod.imagePosY !== null ? parseInt(prod.imagePosY, 10) : 50,
             row_span: 1,
             col_span: 1,
             is_red_price: false
@@ -3019,10 +3142,19 @@ document.addEventListener("DOMContentLoaded", () => {
     renderFlyer();
 
     try {
+      const codRaw = String(item.codice || "").trim();
+      const codClean = /^400\d{2}$/.test(codRaw) ? "" : codRaw;
       const res = await fetch("/api/salva_immagine_db", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ image_src: imgSrc, codice: item.codice || "", titolo: item.titolo })
+        body: JSON.stringify({
+          image_src: imgSrc,
+          codice: codClean,
+          titolo: item.titolo,
+          imageZoom: Number(Number(item.imageZoom || 1.0).toFixed(2)),
+          imagePosX: item.imagePosX !== undefined && item.imagePosX !== null ? parseInt(item.imagePosX, 10) : 50,
+          imagePosY: item.imagePosY !== undefined && item.imagePosY !== null ? parseInt(item.imagePosY, 10) : 50
+        })
       });
       const d = await res.json();
       if (d.status === "ok" && d.url) {

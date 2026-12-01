@@ -321,6 +321,9 @@ def _ensure_prodotti_catalog_columns(conn):
         ("codice", "TEXT"),
         ("descrizione", "TEXT"),
         ("immagine", "TEXT"),
+        ("img_zoom", "REAL DEFAULT 1.0"),
+        ("img_pos_x", "INTEGER DEFAULT 50"),
+        ("img_pos_y", "INTEGER DEFAULT 50"),
         ("marca", "TEXT"),
         ("confezionamento", "TEXT"),
         ("prezzo", "REAL"),
@@ -753,6 +756,119 @@ def _apply_rhythm_spans(items: list, layout_mode: str, grid_cols: int, grid_rows
             idx += step
 
 
+_V3_PLACEHOLDER_TITLES = {"", "prodotto", "nessun prodotto", "prodotto demo", "prodotto ittico"}
+
+
+def _v3_row_media_score(row_dict: dict) -> tuple:
+    im = str(row_dict.get("immagine") or "").strip()
+    z = row_dict.get("img_zoom")
+    has_custom_zoom = 0
+    if z is not None:
+        try:
+            if abs(float(z) - 1.0) > 1e-4:
+                has_custom_zoom = 1
+        except Exception:
+            pass
+    px = row_dict.get("img_pos_x")
+    py = row_dict.get("img_pos_y")
+    has_custom_pos = 1 if (px is not None and int(px) != 50) or (py is not None and int(py) != 50) else 0
+    return (1 if im else 0, has_custom_zoom, has_custom_pos, int(row_dict.get("id") or 0))
+
+
+def _v3_extract_local_img_filename(img_src: str):
+    s = (img_src or "").strip()
+    if not s:
+        return None
+    if "/static/uploads/volantino_prodotti/" in s:
+        name = s.split("/static/uploads/volantino_prodotti/")[-1].split("?")[0].split("#")[0].strip()
+        return name or None
+    if not s.startswith(("data:", "http://", "https://")) and "/" not in s:
+        return s.split("?")[0].split("#")[0].strip() or None
+    return None
+
+
+def _sync_v3_flyer_images_to_db(cur, conn, flyer: dict):
+    """Sincronizza foto e zoom salvati nel volantino 3.0 con la tabella `prodotti` per codice."""
+    if not isinstance(flyer, dict):
+        return
+    for pg in (flyer.get("pages") or []):
+        for item in (pg.get("items") or []):
+            if not isinstance(item, dict):
+                continue
+            code = str(item.get("codice") or "").strip()
+            titolo = str(item.get("titolo") or item.get("nome_originale") or "").strip()
+            tit_low = titolo.lower()
+            img_filename = _v3_extract_local_img_filename(str(item.get("immagine") or ""))
+
+            try:
+                zoom_val = round(max(0.3, min(3.5, float(item.get("imageZoom") or 1.0))), 2)
+            except Exception:
+                zoom_val = 1.0
+            try:
+                pos_x_val = max(0, min(100, int(round(float(item.get("imagePosX") if item.get("imagePosX") is not None else 50)))))
+            except Exception:
+                pos_x_val = 50
+            try:
+                pos_y_val = max(0, min(100, int(round(float(item.get("imagePosY") if item.get("imagePosY") is not None else 50)))))
+            except Exception:
+                pos_y_val = 50
+
+            is_synthetic_code = bool(re.fullmatch(r"400\d{2}", code))
+            has_meaningful_media = bool(img_filename) or abs(zoom_val - 1.0) > 1e-4 or pos_x_val != 50 or pos_y_val != 50
+            if is_synthetic_code and not has_meaningful_media:
+                continue
+            if not code and tit_low in _V3_PLACEHOLDER_TITLES:
+                continue
+
+            cod_norm = code.upper()
+            cod_no_zero = cod_norm.lstrip("0")
+            matched_ids = []
+            if cod_norm and not is_synthetic_code:
+                cur.execute(
+                    "SELECT id FROM prodotti WHERE UPPER(TRIM(COALESCE(codice, ''))) = %s ORDER BY id ASC",
+                    (cod_norm,),
+                )
+                matched_ids = [r["id"] if isinstance(r, dict) else r[0] for r in (cur.fetchall() or [])]
+                if not matched_ids and cod_no_zero:
+                    cur.execute(
+                        "SELECT id FROM prodotti WHERE LTRIM(UPPER(TRIM(COALESCE(codice, ''))), '0') = %s ORDER BY id ASC",
+                        (cod_no_zero,),
+                    )
+                    matched_ids = [r["id"] if isinstance(r, dict) else r[0] for r in (cur.fetchall() or [])]
+
+            if not matched_ids and tit_low not in _V3_PLACEHOLDER_TITLES:
+                cur.execute(
+                    "SELECT id FROM prodotti WHERE LOWER(TRIM(COALESCE(nome, ''))) = LOWER(TRIM(%s)) ORDER BY id ASC",
+                    (titolo,),
+                )
+                matched_ids = [r["id"] if isinstance(r, dict) else r[0] for r in (cur.fetchall() or [])]
+
+            if matched_ids:
+                placeholders = ", ".join(["%s"] * len(matched_ids))
+                if img_filename:
+                    cur.execute(
+                        f"UPDATE prodotti SET img_zoom = %s, img_pos_x = %s, img_pos_y = %s, immagine = %s WHERE id IN ({placeholders})",
+                        tuple([zoom_val, pos_x_val, pos_y_val, img_filename] + matched_ids),
+                    )
+                else:
+                    cur.execute(
+                        f"UPDATE prodotti SET img_zoom = %s, img_pos_x = %s, img_pos_y = %s WHERE id IN ({placeholders})",
+                        tuple([zoom_val, pos_x_val, pos_y_val] + matched_ids),
+                    )
+            elif cod_norm and not is_synthetic_code and has_meaningful_media:
+                nome_new = titolo if tit_low not in _V3_PLACEHOLDER_TITLES else f"Prodotto {code}"
+                cat_map = sync_canonical_categories(conn)
+                cat_name = classify_canonical_category(str(item.get("categoria") or ""), nome_new)
+                cat_id = cat_map.get(cat_name)
+                cur.execute(
+                    """
+                    INSERT INTO prodotti (codice, nome, immagine, img_zoom, img_pos_x, img_pos_y, categoria_id)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id
+                    """,
+                    (code, nome_new, img_filename or None, zoom_val, pos_x_val, pos_y_val, cat_id),
+                )
+
+
 def build_rich_flyer_data(
     raw_products: list,
     filename: str = "",
@@ -774,21 +890,26 @@ def build_rich_flyer_data(
         with _GET_DB() as conn:
             cur = conn.cursor()
             cur.execute("""
-                SELECT p.id, p.codice, p.nome, p.prezzo, p.immagine, c.nome AS categoria_nome
+                SELECT p.id, p.codice, p.nome, p.prezzo, p.immagine,
+                       p.img_zoom, p.img_pos_x, p.img_pos_y, c.nome AS categoria_nome
                 FROM prodotti p
                 LEFT JOIN categorie c ON p.categoria_id = c.id
                 WHERE COALESCE(p.eliminato, FALSE) = FALSE
             """)
             for r in cur.fetchall():
                 d = dict(r)
+                score = _v3_row_media_score(d)
                 if d.get("codice"):
                     c_u = str(d["codice"]).strip().upper()
-                    db_by_code[c_u] = d
+                    if c_u and (c_u not in db_by_code or score > _v3_row_media_score(db_by_code[c_u])):
+                        db_by_code[c_u] = d
                     c_nz = c_u.lstrip("0")
-                    if c_nz and c_nz not in db_by_code_nozero:
+                    if c_nz and (c_nz not in db_by_code_nozero or score > _v3_row_media_score(db_by_code_nozero[c_nz])):
                         db_by_code_nozero[c_nz] = d
                 if d.get("nome"):
-                    db_by_name[str(d["nome"]).strip().upper()] = d
+                    n_u = str(d["nome"]).strip().upper()
+                    if n_u and (n_u not in db_by_name or score > _v3_row_media_score(db_by_name[n_u])):
+                        db_by_name[n_u] = d
     except Exception as e:
         print(f"⚠️ DB lookup warning: {e}")
 
@@ -804,7 +925,7 @@ def build_rich_flyer_data(
 
     enriched_items = []
     for idx, p in enumerate(raw_products):
-        code = str(p.get("codice") or "").strip()
+        code = str(p.get("codice") or p.get("code") or "").strip()
         raw_name = str(p.get("titolo") or p.get("nome") or "Prodotto").strip()
         raw_um = str(p.get("um") or "KG").strip().upper()
         um_label = raw_um if raw_um.startswith("AL ") else f"al {raw_um}"
@@ -819,6 +940,47 @@ def build_rich_flyer_data(
             img_val = db_match["immagine"]
             img_url = img_val if (img_val.startswith("http") or img_val.startswith("/") or img_val.startswith("data:")) else f"/static/uploads/volantino_prodotti/{img_val}"
 
+        # Recupera zoom e posizione salvati per il codice prodotto se non espressamente diversi da default
+        raw_zoom = p.get("imageZoom")
+        zoom_val = None
+        if raw_zoom is not None and str(raw_zoom).strip() != "":
+            try:
+                rz = round(max(0.3, min(3.5, float(raw_zoom))), 2)
+                if abs(rz - 1.0) > 1e-4:
+                    zoom_val = rz
+            except Exception:
+                pass
+        if zoom_val is None and db_match and db_match.get("img_zoom") is not None:
+            try:
+                zoom_val = round(max(0.3, min(3.5, float(db_match["img_zoom"]))), 2)
+            except Exception:
+                zoom_val = 1.0
+        if zoom_val is None:
+            try:
+                zoom_val = round(float(raw_zoom), 2) if raw_zoom is not None else 1.0
+            except Exception:
+                zoom_val = 1.0
+
+        def _pick_v3_pos(raw_p_val, db_key):
+            if raw_p_val is not None and str(raw_p_val).strip() != "":
+                try:
+                    rp = int(round(float(raw_p_val)))
+                    if rp != 50:
+                        return max(0, min(100, rp))
+                except Exception:
+                    pass
+            if db_match and db_match.get(db_key) is not None:
+                try:
+                    return max(0, min(100, int(db_match[db_key])))
+                except Exception:
+                    pass
+            return 50
+
+        pos_x_val = _pick_v3_pos(p.get("imagePosX"), "img_pos_x")
+        pos_y_val = _pick_v3_pos(p.get("imagePosY"), "img_pos_y")
+
+        resolved_code = code or (str(db_match.get("codice") or "").strip() if db_match else "") or f"{40000 + idx}"
+
         info = extract_brand_imballo_and_copy(raw_name, cat, idx)
         ai_it = ai_map.get(idx, {})
 
@@ -829,7 +991,7 @@ def build_rich_flyer_data(
 
         enriched_items.append({
             "id": db_match["id"] if db_match else p.get("id"),
-            "codice": code or f"{40000 + idx}",
+            "codice": resolved_code,
             "nome_originale": raw_name,
             "titolo": titolo_clean,
             "brand": brand_clean,
@@ -841,7 +1003,9 @@ def build_rich_flyer_data(
             "um": um_label,
             "categoria": cat,
             "immagine": img_url,
-            "imageZoom": float(p.get("imageZoom") or 1.0),
+            "imageZoom": zoom_val,
+            "imagePosX": pos_x_val,
+            "imagePosY": pos_y_val,
             "row_span": int(p.get("row_span") or 1),
             "col_span": int(p.get("col_span") or 1),
             "is_red_price": bool(p.get("is_red_price", False))
@@ -1038,7 +1202,7 @@ def api_volantini_3_genera_da_pdf():
                 cur = conn.cursor()
                 if categoria_id == "all":
                     cur.execute("""
-                        SELECT p.id, p.codice, p.nome, p.prezzo, p.immagine, c.nome AS categoria
+                        SELECT p.id, p.codice, p.nome, p.prezzo, p.immagine, p.img_zoom, p.img_pos_x, p.img_pos_y, c.nome AS categoria
                         FROM prodotti p
                         LEFT JOIN categorie c ON p.categoria_id = c.id
                         WHERE COALESCE(p.eliminato, FALSE) = FALSE
@@ -1046,7 +1210,7 @@ def api_volantini_3_genera_da_pdf():
                     """)
                 else:
                     cur.execute("""
-                        SELECT p.id, p.codice, p.nome, p.prezzo, p.immagine, c.nome AS categoria
+                        SELECT p.id, p.codice, p.nome, p.prezzo, p.immagine, p.img_zoom, p.img_pos_x, p.img_pos_y, c.nome AS categoria
                         FROM prodotti p
                         LEFT JOIN categorie c ON p.categoria_id = c.id
                         WHERE p.categoria_id = %s AND COALESCE(p.eliminato, FALSE) = FALSE
@@ -1063,7 +1227,10 @@ def api_volantini_3_genera_da_pdf():
                         "prezzo": float(d.get("prezzo") or 0),
                         "um": "KG",
                         "categoria": d.get("categoria") or "OFFERTE",
-                        "immagine": img_u
+                        "immagine": img_u,
+                        "imageZoom": round(float(d["img_zoom"]), 2) if d.get("img_zoom") is not None else 1.0,
+                        "imagePosX": int(d["img_pos_x"]) if d.get("img_pos_x") is not None else 50,
+                        "imagePosY": int(d["img_pos_y"]) if d.get("img_pos_y") is not None else 50,
                     })
         except Exception as e:
             print(f"⚠️ Errore caricamento prodotti da categoria: {e}")
@@ -1172,6 +1339,11 @@ def api_volantini_3_salva():
                 if not saved_id:
                     saved_id = getattr(cur, "lastrowid", None)
 
+            try:
+                _sync_v3_flyer_images_to_db(cur, conn, flyer)
+            except Exception as sync_err:
+                print(f"⚠️ Sync immagini/zoom volantino 3.0 warning: {sync_err}")
+
             conn.commit()
             saved_list = _fetch_saved_list(cur)
         return jsonify({
@@ -1222,7 +1394,8 @@ def api_volantini_3_cerca_prodotti():
         params.append(int(cat_id_raw))
 
     sql = f"""
-        SELECT p.id, p.codice, p.nome, p.prezzo, p.immagine, c.nome AS categoria
+        SELECT p.id, p.codice, p.nome, p.prezzo, p.immagine,
+               p.img_zoom, p.img_pos_x, p.img_pos_y, c.nome AS categoria
         FROM prodotti p
         LEFT JOIN categorie c ON p.categoria_id = c.id
         WHERE {' AND '.join(where_clauses)}
@@ -1242,6 +1415,10 @@ def api_volantini_3_cerca_prodotti():
                     img_u = f"/static/uploads/volantino_prodotti/{img_v}"
                 else:
                     img_u = img_v
+                try:
+                    zoom_v = round(max(0.3, min(3.5, float(d["img_zoom"]))), 2) if d.get("img_zoom") is not None else 1.0
+                except Exception:
+                    zoom_v = 1.0
                 prodotti.append({
                     "id": d["id"],
                     "codice": str(d.get("codice") or "").strip(),
@@ -1249,6 +1426,9 @@ def api_volantini_3_cerca_prodotti():
                     "prezzo": float(d.get("prezzo") or 0.0),
                     "categoria": str(d.get("categoria") or "").strip(),
                     "immagine": img_u,
+                    "imageZoom": zoom_v,
+                    "imagePosX": int(d["img_pos_x"]) if d.get("img_pos_x") is not None else 50,
+                    "imagePosY": int(d["img_pos_y"]) if d.get("img_pos_y") is not None else 50,
                 })
         return jsonify({"ok": True, "prodotti": prodotti})
     except Exception as e:

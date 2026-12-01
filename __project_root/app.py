@@ -6386,6 +6386,294 @@ def api_offerte_match_scadenze():
     return jsonify(res), (200 if res.get("ok") else 400)
 
 
+_PLACEHOLDER_PROD_TITLES = {"", "prodotto", "nessun prodotto", "prodotto demo", "prodotto ittico"}
+
+
+def _is_placeholder_product_title(titolo: str) -> bool:
+    return (titolo or "").strip().lower() in _PLACEHOLDER_PROD_TITLES
+
+
+def _format_img_zoom_str(val, default: str = "1.0") -> str:
+    if val is None or str(val).strip() == "":
+        return default
+    try:
+        z = round(max(0.3, min(3.5, float(str(val).replace(",", ".")))), 2)
+        return f"{z:.1f}" if abs(z - round(z, 1)) < 1e-6 else f"{z:.2f}"
+    except Exception:
+        return default
+
+
+def _parse_img_zoom_pos(zoom=None, pos_x=None, pos_y=None):
+    zoom_val = None
+    if zoom is not None and str(zoom).strip() != "":
+        try:
+            zoom_val = round(max(0.3, min(3.5, float(str(zoom).replace(",", ".")))), 2)
+        except Exception:
+            zoom_val = None
+
+    pos_x_val = None
+    if pos_x is not None and str(pos_x).strip() != "":
+        try:
+            pos_x_val = max(0, min(100, int(round(float(str(pos_x).replace(",", "."))))))
+        except Exception:
+            pos_x_val = None
+
+    pos_y_val = None
+    if pos_y is not None and str(pos_y).strip() != "":
+        try:
+            pos_y_val = max(0, min(100, int(round(float(str(pos_y).replace(",", "."))))))
+        except Exception:
+            pos_y_val = None
+
+    return zoom_val, pos_x_val, pos_y_val
+
+
+def _extract_local_product_img_filename(img_src: str):
+    s = (img_src or "").strip()
+    if not s:
+        return None
+    if "/static/uploads/volantino_prodotti/" in s:
+        name = s.split("/static/uploads/volantino_prodotti/")[-1].split("?")[0].split("#")[0].strip()
+        return name or None
+    if not s.startswith(("data:", "http://", "https://")) and "/" not in s:
+        return s.split("?")[0].split("#")[0].strip() or None
+    return None
+
+
+def _format_product_img_url(raw_img: str) -> str:
+    s = (raw_img or "").strip()
+    if not s:
+        return ""
+    if s.startswith(("http://", "https://", "/", "data:")):
+        return s
+    return f"/static/uploads/volantino_prodotti/{s}"
+
+
+def _product_media_row_score(row_dict: dict) -> tuple:
+    im = str(row_dict.get("immagine") or "").strip()
+    z = row_dict.get("img_zoom")
+    has_custom_zoom = 0
+    if z is not None:
+        try:
+            if abs(float(z) - 1.0) > 1e-4:
+                has_custom_zoom = 1
+        except Exception:
+            pass
+    px = row_dict.get("img_pos_x")
+    py = row_dict.get("img_pos_y")
+    has_custom_pos = 1 if (px is not None and int(px) != 50) or (py is not None and int(py) != 50) else 0
+    return (1 if im else 0, has_custom_zoom, has_custom_pos, int(row_dict.get("id") or 0))
+
+
+def _load_product_media_maps(cur) -> dict:
+    by_id = {}
+    by_code = {}
+    by_code_nozero = {}
+    by_name = {}
+    try:
+        cur.execute("""
+            SELECT id, codice, nome, immagine, img_zoom, img_pos_x, img_pos_y
+            FROM prodotti
+            WHERE COALESCE(eliminato, FALSE) = FALSE
+        """)
+        for rr in cur.fetchall():
+            rd = dict(rr) if isinstance(rr, dict) else {
+                "id": rr[0], "codice": rr[1], "nome": rr[2],
+                "immagine": rr[3], "img_zoom": rr[4], "img_pos_x": rr[5], "img_pos_y": rr[6]
+            }
+            if rd.get("id") is not None:
+                by_id[int(rd["id"])] = rd
+            score = _product_media_row_score(rd)
+            if rd.get("codice"):
+                ck = str(rd["codice"]).strip().upper()
+                if ck and (ck not in by_code or score > _product_media_row_score(by_code[ck])):
+                    by_code[ck] = rd
+                ck_nz = ck.lstrip("0")
+                if ck_nz and (ck_nz not in by_code_nozero or score > _product_media_row_score(by_code_nozero[ck_nz])):
+                    by_code_nozero[ck_nz] = rd
+            if rd.get("nome"):
+                nk = str(rd["nome"]).strip().upper()
+                if nk and (nk not in by_name or score > _product_media_row_score(by_name[nk])):
+                    by_name[nk] = rd
+    except Exception:
+        pass
+    return {
+        "by_id": by_id,
+        "by_code": by_code,
+        "by_code_nozero": by_code_nozero,
+        "by_name": by_name,
+    }
+
+
+def _lookup_product_media(maps: dict, prod_id=None, codice: str = "", nome: str = ""):
+    if not maps:
+        return None
+    rd = None
+    if prod_id is not None and str(prod_id).strip() != "":
+        try:
+            rd = maps["by_id"].get(int(prod_id))
+        except Exception:
+            rd = None
+    c_up = (codice or "").strip().upper()
+    if c_up:
+        rd_c = maps["by_code"].get(c_up) or maps["by_code_nozero"].get(c_up.lstrip("0"))
+        if rd_c:
+            if not rd or (not rd.get("immagine") and rd_c.get("immagine")):
+                rd = rd_c
+    n_up = (nome or "").strip().upper()
+    if not rd and n_up:
+        rd = maps["by_name"].get(n_up)
+    if not rd:
+        return None
+    raw_im = str(rd.get("immagine") or "").strip()
+    return {
+        "id": rd.get("id"),
+        "immagine": raw_im,
+        "img_url": _format_product_img_url(raw_im),
+        "imageZoom": _format_img_zoom_str(rd.get("img_zoom"), "1.0"),
+        "imagePosX": str(int(rd["img_pos_x"])) if rd.get("img_pos_x") is not None else "50",
+        "imagePosY": str(int(rd["img_pos_y"])) if rd.get("img_pos_y") is not None else "50",
+    }
+
+
+def _resolve_cell_media_with_db(raw_p: dict, media_match) -> tuple:
+    raw_img = str((raw_p or {}).get("immagine") or (raw_p or {}).get("img") or "").strip()
+    if not raw_img and media_match:
+        img_url = media_match.get("img_url", "")
+    else:
+        img_url = _format_product_img_url(raw_img)
+
+    def _is_def(v, defaults):
+        if v is None:
+            return True
+        s = str(v).strip()
+        return s == "" or s in defaults
+
+    raw_z = (raw_p or {}).get("imageZoom")
+    if not _is_def(raw_z, {"1", "1.0", "1.00"}):
+        z_str = _format_img_zoom_str(raw_z, "1.0")
+    elif media_match and media_match.get("imageZoom"):
+        z_str = media_match["imageZoom"]
+    else:
+        z_str = _format_img_zoom_str(raw_z, "1.0")
+
+    def _pick_pos(raw_v, db_key):
+        if not _is_def(raw_v, {"50"}):
+            try:
+                return str(max(0, min(100, int(round(float(str(raw_v).replace(",", ".")))))))
+            except Exception:
+                pass
+        if media_match and media_match.get(db_key):
+            return media_match[db_key]
+        return "50"
+
+    return (
+        img_url,
+        z_str,
+        _pick_pos((raw_p or {}).get("imagePosX"), "imagePosX"),
+        _pick_pos((raw_p or {}).get("imagePosY"), "imagePosY"),
+    )
+
+
+def _upsert_product_image_meta(
+    cur,
+    db_conn,
+    codice: str = "",
+    titolo: str = "",
+    image_filename=None,
+    img_zoom=None,
+    img_pos_x=None,
+    img_pos_y=None,
+    allow_create: bool = True,
+):
+    """Salva foto e/o zoom/posizione in `prodotti` per codice normalizzato (SQLite + Postgres)."""
+    cod_clean = (codice or "").strip()
+    tit_clean = (titolo or "").strip()
+    cod_norm = cod_clean.upper()
+    cod_no_zero = cod_norm.lstrip("0")
+
+    matched_ids = []
+    if cod_norm:
+        cur.execute(
+            "SELECT id FROM prodotti WHERE UPPER(TRIM(COALESCE(codice, ''))) = %s ORDER BY id ASC",
+            (cod_norm,),
+        )
+        matched_ids = [r["id"] if isinstance(r, dict) else r[0] for r in (cur.fetchall() or [])]
+        if not matched_ids and cod_no_zero:
+            cur.execute(
+                "SELECT id FROM prodotti WHERE LTRIM(UPPER(TRIM(COALESCE(codice, ''))), '0') = %s ORDER BY id ASC",
+                (cod_no_zero,),
+            )
+            matched_ids = [r["id"] if isinstance(r, dict) else r[0] for r in (cur.fetchall() or [])]
+
+    if not matched_ids and not _is_placeholder_product_title(tit_clean):
+        cur.execute(
+            "SELECT id FROM prodotti WHERE LOWER(TRIM(COALESCE(nome, ''))) = LOWER(TRIM(%s)) ORDER BY id ASC",
+            (tit_clean,),
+        )
+        matched_ids = [r["id"] if isinstance(r, dict) else r[0] for r in (cur.fetchall() or [])]
+
+    saved_prod_id = None
+    if matched_ids:
+        set_clauses = []
+        set_params = []
+        if image_filename:
+            set_clauses.append("immagine = %s")
+            set_params.append(image_filename)
+        if img_zoom is not None:
+            set_clauses.append("img_zoom = %s")
+            set_params.append(img_zoom)
+        if img_pos_x is not None:
+            set_clauses.append("img_pos_x = %s")
+            set_params.append(img_pos_x)
+        if img_pos_y is not None:
+            set_clauses.append("img_pos_y = %s")
+            set_params.append(img_pos_y)
+
+        if set_clauses:
+            placeholders = ", ".join(["%s"] * len(matched_ids))
+            sql = f"UPDATE prodotti SET {', '.join(set_clauses)} WHERE id IN ({placeholders})"
+            cur.execute(sql, tuple(set_params + matched_ids))
+        saved_prod_id = matched_ids[0]
+
+    elif allow_create and (cod_clean or not _is_placeholder_product_title(tit_clean)):
+        if any(v is not None for v in (image_filename, img_zoom, img_pos_x, img_pos_y)):
+            nome_new = tit_clean if not _is_placeholder_product_title(tit_clean) else f"Prodotto {cod_clean}"
+            cat_id_new, _ = _resolve_canonical_cat_id_app(db_conn, "", nome_new)
+            cur.execute(
+                """
+                INSERT INTO prodotti (codice, nome, immagine, img_zoom, img_pos_x, img_pos_y, categoria_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (
+                    cod_clean or None,
+                    nome_new,
+                    image_filename or None,
+                    img_zoom if img_zoom is not None else 1.0,
+                    img_pos_x if img_pos_x is not None else 50,
+                    img_pos_y if img_pos_y is not None else 50,
+                    cat_id_new,
+                ),
+            )
+            row_ins = cur.fetchone()
+            if row_ins:
+                saved_prod_id = row_ins["id"] if isinstance(row_ins, dict) else row_ins[0]
+            if not saved_prod_id:
+                saved_prod_id = getattr(cur, "lastrowid", None)
+
+    if saved_prod_id and cod_norm:
+        try:
+            cur.execute(
+                "UPDATE promo_scadenze_prodotti SET prodotto_id=%s WHERE UPPER(TRIM(COALESCE(codice, ''))) = %s AND prodotto_id IS NULL",
+                (saved_prod_id, cod_norm),
+            )
+        except Exception:
+            pass
+
+    return saved_prod_id
+
+
 def _format_scadenza_quantita_label(quantita_raw) -> str:
     q = str(quantita_raw or "").strip()
     if not q:
@@ -6417,31 +6705,14 @@ def build_scadenze_beta_layout_pages(items: list, preset_data: dict = None) -> l
             except Exception as pex:
                 print("Errore lettura preset default in build_scadenze_beta_layout_pages:", pex)
 
-    # Eventuale recupero immagini mancanti da tabella prodotti
-    img_by_id = {}
-    img_by_code = {}
-    img_by_name = {}
-    need_lookup = any(not (it.get("immagine") or it.get("img")) for it in (items or []))
-    if need_lookup:
-        try:
-            with get_db() as conn_img:
-                cur_img = conn_img.cursor()
-                cur_img.execute("SELECT id, codice, nome, immagine FROM prodotti WHERE immagine IS NOT NULL AND immagine != ''")
-                for rr in cur_img.fetchall():
-                    rd = dict(rr) if isinstance(rr, dict) else {"id": rr[0], "codice": rr[1], "nome": rr[2], "immagine": rr[3]}
-                    im = str(rd.get("immagine") or "").strip()
-                    if not im:
-                        continue
-                    if rd.get("id") is not None:
-                        img_by_id[int(rd["id"])] = im
-                    if rd.get("codice"):
-                        c_k = str(rd["codice"]).strip().upper()
-                        img_by_code[c_k] = im
-                        img_by_code[c_k.lstrip("0")] = im
-                    if rd.get("nome"):
-                        img_by_name[str(rd["nome"]).strip().upper()] = im
-        except Exception:
-            pass
+    # Recupero immagini + dimensioni salvate (img_zoom, img_pos_x, img_pos_y) da tabella prodotti
+    media_maps = {}
+    try:
+        with get_db() as conn_img:
+            cur_img = conn_img.cursor()
+            media_maps = _load_product_media_maps(cur_img)
+    except Exception:
+        media_maps = {}
 
     pagine_prodotti = []
     temp_page = []
@@ -6459,26 +6730,10 @@ def build_scadenze_beta_layout_pages(items: list, preset_data: dict = None) -> l
             prezzo_val = 0.0
         prezzo_str = f"€ {prezzo_val:.2f} / {um}" if prezzo_val > 0 else "–"
 
-        raw_img = str(p.get("immagine") or p.get("img") or "").strip()
-        if not raw_img:
-            if prod_id is not None:
-                try:
-                    raw_img = img_by_id.get(int(prod_id), "")
-                except Exception:
-                    pass
-            if not raw_img and codice:
-                c_up = codice.upper()
-                raw_img = img_by_code.get(c_up) or img_by_code.get(c_up.lstrip("0")) or ""
-            if not raw_img and nome:
-                raw_img = img_by_name.get(nome.upper(), "")
-
-        if raw_img:
-            if raw_img.startswith(("http://", "https://", "/", "data:")):
-                img_url = raw_img
-            else:
-                img_url = f"/static/uploads/volantino_prodotti/{raw_img}"
-        else:
-            img_url = ""
+        media_match = _lookup_product_media(media_maps, prod_id=prod_id, codice=codice, nome=nome)
+        img_url, img_zoom_str, img_pos_x_str, img_pos_y_str = _resolve_cell_media_with_db(p, media_match)
+        if not prod_id and media_match and media_match.get("id"):
+            prod_id = media_match["id"]
 
         cell_data = {
             "codice": codice,
@@ -6515,9 +6770,9 @@ def build_scadenze_beta_layout_pages(items: list, preset_data: dict = None) -> l
             "bgColor": "#ffffff",
             "bgTransparent": "0",
             "shadow": "1",
-            "imageZoom": "1.0",
-            "imagePosX": "50",
-            "imagePosY": "50",
+            "imageZoom": img_zoom_str,
+            "imagePosX": img_pos_x_str,
+            "imagePosY": img_pos_y_str,
             "imageRadius": "6",
             "imagePadding": "4",
             "imageAspect": "contain",
@@ -6528,7 +6783,8 @@ def build_scadenze_beta_layout_pages(items: list, preset_data: dict = None) -> l
             protected_keys = {
                 'codice', 'titolo', 'descrizione', 'scadenza', 'prezzo',
                 'img', 'imgOriginal', 'imgNoBg', 'productId', 'showDesc',
-                'titleSize', 'priceSize', 'codeSize', 'descSize', 'scadenzaSize'
+                'titleSize', 'priceSize', 'codeSize', 'descSize', 'scadenzaSize',
+                'imageZoom', 'imagePosX', 'imagePosY'
             }
             for k, v in preset_data['cellStyles'].items():
                 if k not in protected_keys:
@@ -6728,26 +6984,13 @@ def build_pesce_beta_layout_pages(items: list, cols: int = 3, rows: int = 3, tit
         except Exception:
             pass
 
-    img_by_id, img_by_code, img_by_name = {}, {}, {}
+    media_maps = {}
     fish_bg_img = ""
     fish_header_logo = ""
     try:
         with get_db() as conn_img:
             cur_img = conn_img.cursor()
-            cur_img.execute("SELECT id, codice, nome, immagine FROM prodotti WHERE immagine IS NOT NULL AND immagine != ''")
-            for rr in cur_img.fetchall():
-                rd = dict(rr) if isinstance(rr, dict) else {"id": rr[0], "codice": rr[1], "nome": rr[2], "immagine": rr[3]}
-                im = str(rd.get("immagine") or "").strip()
-                if not im:
-                    continue
-                if rd.get("id") is not None:
-                    img_by_id[int(rd["id"])] = im
-                if rd.get("codice"):
-                    ck = str(rd["codice"]).strip().upper()
-                    img_by_code[ck] = im
-                    img_by_code[ck.lstrip("0")] = im
-                if rd.get("nome"):
-                    img_by_name[str(rd["nome"]).strip().upper()] = im
+            media_maps = _load_product_media_maps(cur_img)
             try:
                 cur_img.execute("SELECT chiave, valore FROM volantini_impostazioni")
                 imp_map = {r["chiave"]: r["valore"] for r in cur_img.fetchall()}
@@ -6779,23 +7022,10 @@ def build_pesce_beta_layout_pages(items: list, cols: int = 3, rows: int = 3, tit
             prezzo_val = 0.0
         prezzo_str = f"€ {prezzo_val:.2f} / {um}" if prezzo_val > 0 else "Prezzo del giorno"
 
-        raw_img = str(p.get("immagine") or p.get("img") or "").strip()
-        if not raw_img:
-            if prod_id is not None:
-                try:
-                    raw_img = img_by_id.get(int(prod_id), "")
-                except Exception:
-                    pass
-            if not raw_img and codice:
-                cu = codice.upper()
-                raw_img = img_by_code.get(cu) or img_by_code.get(cu.lstrip("0")) or ""
-            if not raw_img and nome:
-                raw_img = img_by_name.get(nome.upper(), "")
-
-        if raw_img:
-            img_url = raw_img if raw_img.startswith(("http://", "https://", "/", "data:")) else f"/static/uploads/volantino_prodotti/{raw_img}"
-        else:
-            img_url = ""
+        media_match = _lookup_product_media(media_maps, prod_id=prod_id, codice=codice, nome=nome)
+        img_url, img_zoom_str, img_pos_x_str, img_pos_y_str = _resolve_cell_media_with_db(p, media_match)
+        if not prod_id and media_match and media_match.get("id"):
+            prod_id = media_match["id"]
 
         cell_data = {
             "codice": codice,
@@ -6830,9 +7060,9 @@ def build_pesce_beta_layout_pages(items: list, cols: int = 3, rows: int = 3, tit
             "bgColor": "#ffffff",
             "bgTransparent": "0",
             "shadow": "1",
-            "imageZoom": "1.0",
-            "imagePosX": "50",
-            "imagePosY": "50",
+            "imageZoom": img_zoom_str,
+            "imagePosX": img_pos_x_str,
+            "imagePosY": img_pos_y_str,
             "imageRadius": "6",
             "imagePadding": "4",
             "imageAspect": "contain",
@@ -8550,27 +8780,28 @@ def api_genera_volantino_da_pdf():
                         })
                 
                 # Riempiamo le celle sequenzialmente con i prodotti di questo blocco
+                media_maps = _load_product_media_maps(cur)
                 for i, offerta in enumerate(blocco_offerte):
-                    # Proviamo prima il match esatto per codice prodotto
-                    cur.execute("SELECT id, immagine, nome FROM prodotti WHERE codice=%s LIMIT 1", (offerta['code'],))
-                    prod = cur.fetchone()
-                    
-                    # Se non trova per codice, tenta fallback per nome
-                    if not prod:
-                        cur.execute("SELECT id, immagine, nome FROM prodotti WHERE nome ILIKE %s LIMIT 1", (f"%{offerta['name']}%",))
-                        prod = cur.fetchone()
-                    
-                    prod_id = prod['id'] if prod else None
-                    img_url = prod['immagine'] if prod and prod['immagine'] else ""
-                    # Se trova il prodotto nel DB (per codice o nome simmetrico), usa RIGOROSAMENTE il nome del DB
-                    nome_display = prod['nome'] if prod else offerta['name']
-                    
+                    media_match = _lookup_product_media(media_maps, codice=offerta.get('code', ''), nome=offerta.get('name', ''))
+                    prod_id = media_match['id'] if media_match else None
+                    img_url = media_match['img_url'] if media_match else ""
+                    nome_display = offerta['name']
+                    if prod_id:
+                        cur.execute("SELECT nome FROM prodotti WHERE id=%s LIMIT 1", (prod_id,))
+                        row_n = cur.fetchone()
+                        if row_n and row_n.get('nome'):
+                            nome_display = row_n['nome']
+
                     # Popoliamo la cella i-esima (aggiornando le proprietà preimpostate)
                     cella = layout_json["grid"][i]
                     cella["productId"] = prod_id
+                    cella["codice"] = offerta.get('code', '')
                     cella["name"] = nome_display
                     cella["price"] = f"€ {offerta['price']}"
                     cella["img"] = img_url
+                    cella["imageZoom"] = media_match["imageZoom"] if media_match else "1.0"
+                    cella["imagePosX"] = media_match["imagePosX"] if media_match else "50"
+                    cella["imagePosY"] = media_match["imagePosY"] if media_match else "50"
                     cella["bgTransparent"] = False # Ha contenuto, mostriamo lo sfondo della cella
                     
                 # Costruiamo il titolo progressivo
@@ -8636,32 +8867,29 @@ def api_estrai_prodotti_da_pdf():
         
         with get_db() as conn:
             cur = conn.cursor(cursor_factory=RealDictCursor)
-            
+            media_maps = _load_product_media_maps(cur)
+
             for offerta in offerte:
-                # Proviamo prima il match esatto per codice prodotto
-                cur.execute("SELECT id, immagine, nome FROM prodotti WHERE codice=%s LIMIT 1", (offerta['code'],))
-                prod = cur.fetchone()
-                
-                # Se non trova per codice, tenta fallback per nome
-                if not prod:
-                    cur.execute("SELECT id, immagine, nome FROM prodotti WHERE nome ILIKE %s LIMIT 1", (f"%{offerta['name']}%",))
-                    prod = cur.fetchone()
-                
-                prod_id = prod['id'] if prod else None
-                img_url = prod['immagine'] if prod and prod['immagine'] else ""
-                nome_display = prod['nome'] if prod else offerta['name']
-                
+                media_match = _lookup_product_media(media_maps, codice=offerta.get('code', ''), nome=offerta.get('name', ''))
+                prod_id = media_match['id'] if media_match else None
+                nome_display = offerta['name']
+                if prod_id:
+                    cur.execute("SELECT nome FROM prodotti WHERE id=%s LIMIT 1", (prod_id,))
+                    row_n = cur.fetchone()
+                    if row_n and row_n.get('nome'):
+                        nome_display = row_n['nome']
+
                 # Costruisci l'URL finale dell'immagine visibile al front-end se presente
-                img_full_url = ""
-                if img_url:
-                    img_full_url = url_for("static", filename=f"uploads/volantino_prodotti/{img_url}")
-                else: 
-                     img_full_url = f"https://via.placeholder.com/300?text={urllib.parse.quote(nome_display[:15])}"
+                img_full_url = media_match['img_url'] if (media_match and media_match['img_url']) else f"https://via.placeholder.com/300?text={urllib.parse.quote(nome_display[:15])}"
                 risultati.append({
                     "id": prod_id,
+                    "codice": offerta.get('code', ''),
                     "nome": nome_display,
                     "prezzo": f"€ {offerta['price']}" if offerta.get('price') and offerta['price'].strip() and offerta['price'].strip() != '€' else "",
                     "immagine": img_full_url,
+                    "imageZoom": media_match["imageZoom"] if media_match else "1.0",
+                    "imagePosX": media_match["imagePosX"] if media_match else "50",
+                    "imagePosY": media_match["imagePosY"] if media_match else "50",
                     "page": offerta.get('page', 0)
                 })
                 
@@ -8792,36 +9020,33 @@ DEFAULT_CATEGORY_RULES = [
 ]
 
 def get_volantini_impostazioni_dict():
-    conn = psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
     try:
-        cur = conn.cursor()
-        cur.execute("SELECT chiave, valore FROM volantini_impostazioni")
-        rows = cur.fetchall()
-        res = {}
-        for r in rows:
-            res[r["chiave"]] = r["valore"]
-        
-        default_logo = res.get("default_header_logo", "")
-        category_rules_str = res.get("category_rules", "")
-        category_rules = DEFAULT_CATEGORY_RULES
-        if category_rules_str:
-            try:
-                category_rules = json.loads(category_rules_str)
-            except:
-                pass
-        return {
-            "default_header_logo": default_logo,
-            "category_rules": category_rules
-        }
+        with get_db() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT chiave, valore FROM volantini_impostazioni")
+            rows = cur.fetchall()
+            res = {}
+            for r in rows:
+                res[r["chiave"]] = r["valore"]
+
+            default_logo = res.get("default_header_logo", "")
+            category_rules_str = res.get("category_rules", "")
+            category_rules = DEFAULT_CATEGORY_RULES
+            if category_rules_str:
+                try:
+                    category_rules = json.loads(category_rules_str)
+                except Exception:
+                    pass
+            return {
+                "default_header_logo": default_logo,
+                "category_rules": category_rules
+            }
     except Exception as e:
         print(f"Error getting volantini impostazioni: {e}", flush=True)
         return {
             "default_header_logo": "",
             "category_rules": DEFAULT_CATEGORY_RULES
         }
-    finally:
-        cur.close()
-        conn.close()
 
 @app.route('/api/volantini_impostazioni', methods=['GET', 'POST'])
 @login_required
@@ -9116,9 +9341,9 @@ def api_prodotti_volantino():
                 "prezzo": str(p["prezzo"]) if p["prezzo"] is not None else "",
                 "immagine": img_url,
                 "categoria_nome": p["categoria_nome"] or "Senza Categoria",
-                "imageZoom": str(p.get("img_zoom")) if p.get("img_zoom") is not None else "1.0",
-                "imagePosX": str(p.get("img_pos_x")) if p.get("img_pos_x") is not None else "50",
-                "imagePosY": str(p.get("img_pos_y")) if p.get("img_pos_y") is not None else "50"
+                "imageZoom": _format_img_zoom_str(p.get("img_zoom"), "1.0"),
+                "imagePosX": str(int(p["img_pos_x"])) if p.get("img_pos_x") is not None else "50",
+                "imagePosY": str(int(p["img_pos_y"])) if p.get("img_pos_y") is not None else "50"
             })
             
     return jsonify(res)
@@ -9462,43 +9687,47 @@ def api_salva_immagine_suggerita():
 @login_required
 def api_salva_immagine_volantino_prodotto():
     data = request.json or {}
-    codice = data.get('codice', '').strip()
-    titolo = data.get('titolo', '').strip()
-    image_src = data.get('image_src', '').strip()
-    
+    codice = str(data.get('codice') or '').strip()
+    titolo = str(data.get('titolo') or '').strip()
+    image_src = str(data.get('image_src') or '').strip()
+    zoom_val, pos_x_val, pos_y_val = _parse_img_zoom_pos(
+        zoom=data.get('imageZoom', data.get('img_zoom')),
+        pos_x=data.get('imagePosX', data.get('img_pos_x')),
+        pos_y=data.get('imagePosY', data.get('img_pos_y')),
+    )
+
     if not image_src:
         return jsonify({"status": "error", "message": "Nessuna immagine fornita"}), 400
-    if not codice and not titolo:
+    if not codice and _is_placeholder_product_title(titolo):
         return jsonify({"status": "error", "message": "Codice o Titolo necessari per identificare il prodotto"}), 400
-        
+
     try:
         import time
         import os
         import base64
         import requests
-        
+
         unique_name = None
         uploads_dir = os.path.join(app.static_folder, 'uploads', 'volantino_prodotti')
         os.makedirs(uploads_dir, exist_ok=True)
-        
+
         # 1. Se l'immagine è in Base64 (caricata localmente)
         if image_src.startswith('data:image/'):
-            # Estraiamo il formato e i dati base64
             header, encoded = image_src.split(',', 1)
             fmt = header.split(';')[0].split('/')[1]
             if fmt == 'jpeg':
                 fmt = 'jpg'
-            
-            unique_name = f"{int(time.time())}_uploaded.{fmt}"
+
+            unique_name = f"{int(time.time() * 1000)}_uploaded.{fmt}"
             file_path = os.path.join(uploads_dir, unique_name)
-            
+
             with open(file_path, 'wb') as f:
                 f.write(base64.b64decode(encoded))
-                
+
             # Rimuovi sfondo se possibile
             file_path = remove_bg_if_possible(file_path)
             unique_name = os.path.basename(file_path)
-            
+
         # 2. Se l'immagine è già un URL locale
         elif '/static/uploads/volantino_prodotti/' in image_src:
             unique_name = image_src.split('/static/uploads/volantino_prodotti/')[-1].split('?')[0].split('#')[0]
@@ -9506,93 +9735,109 @@ def api_salva_immagine_volantino_prodotto():
             if os.path.exists(local_fp) and not unique_name.lower().endswith('_nobg.png'):
                 local_fp = remove_bg_if_possible(local_fp)
                 unique_name = os.path.basename(local_fp)
-            
+
         # 3. Se l'immagine è un URL remoto (es: bing, google, unsplash, ecc.)
         elif image_src.startswith('http://') or image_src.startswith('https://'):
             headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
             r = requests.get(image_src, headers=headers, timeout=10)
             r.raise_for_status()
-            
-            # Determina formato
+
             fmt = 'jpg'
             if 'image/png' in r.headers.get('Content-Type', ''):
                 fmt = 'png'
             elif 'image/webp' in r.headers.get('Content-Type', ''):
                 fmt = 'webp'
-                
-            unique_name = f"{int(time.time())}_downloaded.{fmt}"
+
+            unique_name = f"{int(time.time() * 1000)}_downloaded.{fmt}"
             file_path = os.path.join(uploads_dir, unique_name)
-            
+
             with open(file_path, 'wb') as f:
                 f.write(r.content)
-                
+
             # Rimuovi sfondo se possibile
             file_path = remove_bg_if_possible(file_path)
             unique_name = os.path.basename(file_path)
-            
+
         if unique_name:
             # Aggiorniamo (o creiamo) il prodotto nel database associandolo al codice prodotto
             with get_db() as db:
                 cur = db.cursor()
-                updated = False
-                saved_prod_id = None
-
-                if codice:
-                    cod_norm = codice.strip().upper()
-                    cod_no_zero = cod_norm.lstrip("0")
-                    cur.execute(
-                        "UPDATE prodotti SET immagine=%s WHERE UPPER(TRIM(COALESCE(codice, ''))) = %s RETURNING id",
-                        (unique_name, cod_norm)
-                    )
-                    row_u = cur.fetchone()
-                    if not row_u and cod_no_zero:
-                        cur.execute(
-                            "UPDATE prodotti SET immagine=%s WHERE LTRIM(UPPER(TRIM(COALESCE(codice, ''))), '0') = %s RETURNING id",
-                            (unique_name, cod_no_zero)
-                        )
-                        row_u = cur.fetchone()
-                    if row_u:
-                        updated = True
-                        saved_prod_id = row_u["id"] if isinstance(row_u, dict) else row_u[0]
-
-                if not updated and titolo:
-                    cur.execute(
-                        "UPDATE prodotti SET immagine=%s WHERE LOWER(TRIM(nome)) = LOWER(TRIM(%s)) RETURNING id",
-                        (unique_name, titolo)
-                    )
-                    row_u = cur.fetchone()
-                    if row_u:
-                        updated = True
-                        saved_prod_id = row_u["id"] if isinstance(row_u, dict) else row_u[0]
-
-                # Se il prodotto non esisteva ancora in `prodotti` (es. da lista scadenze PDF), crealo ora!
-                if not updated and (codice or titolo):
-                    nome_new = titolo or f"Prodotto {codice}"
-                    cat_id_new, _ = _resolve_canonical_cat_id_app(db, "", nome_new)
-                    cur.execute(
-                        "INSERT INTO prodotti (codice, nome, immagine, categoria_id) VALUES (%s, %s, %s, %s) RETURNING id",
-                        (codice.strip() or None, nome_new, unique_name, cat_id_new)
-                    )
-                    row_ins = cur.fetchone()
-                    if row_ins:
-                        saved_prod_id = row_ins["id"] if isinstance(row_ins, dict) else row_ins[0]
-
-                # Aggiorna anche eventuali righe di promo_scadenze_prodotti con quel codice senza prodotto_id
-                if saved_prod_id and codice:
-                    cur.execute(
-                        "UPDATE promo_scadenze_prodotti SET prodotto_id=%s WHERE UPPER(TRIM(COALESCE(codice, ''))) = %s AND prodotto_id IS NULL",
-                        (saved_prod_id, codice.strip().upper())
-                    )
-
+                saved_prod_id = _upsert_product_image_meta(
+                    cur,
+                    db,
+                    codice=codice,
+                    titolo=titolo,
+                    image_filename=unique_name,
+                    img_zoom=zoom_val,
+                    img_pos_x=pos_x_val,
+                    img_pos_y=pos_y_val,
+                    allow_create=True,
+                )
                 db.commit()
-                
+
             file_url = url_for('static', filename=f'uploads/volantino_prodotti/{unique_name}')
-            return jsonify({"status": "ok", "url": file_url, "filename": unique_name, "prodotto_id": saved_prod_id})
+            return jsonify({
+                "status": "ok",
+                "url": file_url,
+                "filename": unique_name,
+                "prodotto_id": saved_prod_id,
+                "imageZoom": _format_img_zoom_str(zoom_val) if zoom_val is not None else None,
+                "imagePosX": str(pos_x_val) if pos_x_val is not None else None,
+                "imagePosY": str(pos_y_val) if pos_y_val is not None else None,
+            })
         else:
             return jsonify({"status": "error", "message": "Tipo di sorgente immagine non supportato"}), 400
-            
+
     except Exception as e:
         print("Errore nel salvataggio dell'immagine sul DB:", e)
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@app.route('/api/salva_dimensione_immagine_prodotto', methods=['POST'])
+@login_required
+def api_salva_dimensione_immagine_prodotto():
+    """Salva istantaneamente zoom e posizione dell'immagine associandoli al codice prodotto."""
+    data = request.json or {}
+    codice = str(data.get('codice') or '').strip()
+    titolo = str(data.get('titolo') or '').strip()
+    image_src = str(data.get('image_src') or '').strip()
+    img_filename = _extract_local_product_img_filename(image_src)
+    zoom_val, pos_x_val, pos_y_val = _parse_img_zoom_pos(
+        zoom=data.get('imageZoom', data.get('img_zoom')),
+        pos_x=data.get('imagePosX', data.get('img_pos_x')),
+        pos_y=data.get('imagePosY', data.get('img_pos_y')),
+    )
+
+    if not codice and _is_placeholder_product_title(titolo):
+        return jsonify({"status": "error", "message": "Codice o Titolo necessari per identificare il prodotto"}), 400
+    if all(v is None for v in (zoom_val, pos_x_val, pos_y_val, img_filename)):
+        return jsonify({"status": "error", "message": "Nessun parametro dimensione o immagine valida fornito"}), 400
+
+    try:
+        with get_db() as db:
+            cur = db.cursor()
+            saved_prod_id = _upsert_product_image_meta(
+                cur,
+                db,
+                codice=codice,
+                titolo=titolo,
+                image_filename=img_filename,
+                img_zoom=zoom_val,
+                img_pos_x=pos_x_val,
+                img_pos_y=pos_y_val,
+                allow_create=bool(codice),
+            )
+            db.commit()
+
+        return jsonify({
+            "status": "ok",
+            "prodotto_id": saved_prod_id,
+            "imageZoom": zoom_val,
+            "imagePosX": pos_x_val,
+            "imagePosY": pos_y_val,
+        })
+    except Exception as e:
+        print("Errore salvataggio dimensione immagine prodotto:", e)
         return jsonify({"status": "error", "message": str(e)}), 500
 
 
@@ -9939,16 +10184,25 @@ def api_importa_pdf_volantino():
                 last_day = next_month - dt.timedelta(days=next_month.day)
                 scadenza = last_day.strftime("%d/%m/%Y")
 
-            # 2. Pre-fetch all products
-            cur.execute("SELECT id, nome, codice, immagine, prezzo, prezzo_con_simbolo, is_promo_mensile, categoria_id, img_zoom, img_pos_x, img_pos_y FROM prodotti")
+            # 2. Pre-fetch all products (normalizzati per codice e con priorità alle righe con foto/zoom)
+            cur.execute("SELECT id, nome, codice, immagine, prezzo, prezzo_con_simbolo, is_promo_mensile, categoria_id, img_zoom, img_pos_x, img_pos_y FROM prodotti WHERE COALESCE(eliminato, FALSE) = FALSE")
             products_by_code = {}
+            products_by_code_nozero = {}
             products_by_name = {}
             for row in cur.fetchall():
                 p_info = dict(row)
+                score = _product_media_row_score(p_info)
                 if row['codice']:
-                    products_by_code[str(row['codice']).strip()] = p_info
+                    ck = str(row['codice']).strip().upper()
+                    if ck and (ck not in products_by_code or score > _product_media_row_score(products_by_code[ck])):
+                        products_by_code[ck] = p_info
+                    ck_nz = ck.lstrip("0")
+                    if ck_nz and (ck_nz not in products_by_code_nozero or score > _product_media_row_score(products_by_code_nozero[ck_nz])):
+                        products_by_code_nozero[ck_nz] = p_info
                 if row['nome']:
-                    products_by_name[str(row['nome']).strip().upper()] = p_info
+                    nk = str(row['nome']).strip().upper()
+                    if nk and (nk not in products_by_name or score > _product_media_row_score(products_by_name[nk])):
+                        products_by_name[nk] = p_info
 
             # 3. Pre-fetch existing monthly promos
             cur.execute("SELECT id, prodotto_id, prezzo, scadenza FROM promozioni_pdf WHERE tipo IN ('mensile', 'promo_mensile')")
@@ -9961,6 +10215,7 @@ def api_importa_pdf_volantino():
 
             for prod in products:
                 code = str(prod.get("codice", "")).strip()
+                code_u = code.upper()
                 name = str(prod.get("nome", "")).strip()
                 price = prod.get("prezzo", 0.0)
                 price_str = prod.get("prezzo_str", "0,00")
@@ -9970,8 +10225,10 @@ def api_importa_pdf_volantino():
                 cat_id = categories_map.get(cat_name)
 
                 p_info = None
-                if code and code in products_by_code:
-                    p_info = products_by_code[code]
+                if code_u and code_u in products_by_code:
+                    p_info = products_by_code[code_u]
+                elif code_u and code_u.lstrip("0") in products_by_code_nozero:
+                    p_info = products_by_code_nozero[code_u.lstrip("0")]
                 elif name.upper() in products_by_name:
                     p_info = products_by_name[name.upper()]
 
@@ -9980,7 +10237,7 @@ def api_importa_pdf_volantino():
                     to_update_prodotti.append((name, price, f"{price_str} *", True, cat_id, prod_id))
                     
                     img_val = p_info.get("immagine") or ""
-                    img_url = url_for('static', filename=f'uploads/volantino_prodotti/{img_val}') if img_val else ""
+                    img_url = _format_product_img_url(img_val) if img_val else ""
                     img_zoom = p_info.get("img_zoom")
                     img_pos_x = p_info.get("img_pos_x")
                     img_pos_y = p_info.get("img_pos_y")
@@ -9993,9 +10250,9 @@ def api_importa_pdf_volantino():
                         "um": um,
                         "immagine": img_url,
                         "categoria": cat_name,
-                        "imageZoom": str(img_zoom) if img_zoom is not None else "1.0",
-                        "imagePosX": str(img_pos_x) if img_pos_x is not None else "50",
-                        "imagePosY": str(img_pos_y) if img_pos_y is not None else "50"
+                        "imageZoom": _format_img_zoom_str(img_zoom, "1.0"),
+                        "imagePosX": str(int(img_pos_x)) if img_pos_x is not None else "50",
+                        "imagePosY": str(int(img_pos_y)) if img_pos_y is not None else "50"
                     })
                 else:
                     to_insert_prodotti.append((code, name, price, f"{price_str} *", True, cat_id))
@@ -10161,9 +10418,9 @@ def api_importa_pdf_volantino():
                             "bgTransparent": str(cell_styles.get("bgTransparent", "0")),
                             "shadow": str(cell_styles.get("shadow", "1")),
                             "imageFilter": str(cell_styles.get("imageFilter", "none")),
-                            "imageZoom": str(prod_item.get("imageZoom", cell_styles.get("imageZoom", "1.0"))),
-                            "imagePosX": str(prod_item.get("imagePosX", cell_styles.get("imagePosX", "50"))),
-                            "imagePosY": str(prod_item.get("imagePosY", cell_styles.get("imagePosY", "50"))),
+                            "imageZoom": str(prod_item.get("imageZoom") or "1.0"),
+                            "imagePosX": str(prod_item.get("imagePosX") or "50"),
+                            "imagePosY": str(prod_item.get("imagePosY") or "50"),
                             "imageRadius": str(cell_styles.get("imageRadius", "8")),
                             "imagePadding": str(cell_styles.get("imagePadding", "4")),
                             "imageAspect": str(cell_styles.get("imageAspect", "contain")),
@@ -10284,6 +10541,14 @@ def api_crea_volantino_wizard():
         preset = get_preset_default_dict()
         cell_styles = preset.get("cellStyles", {}) if isinstance(preset.get("cellStyles"), dict) else {}
 
+        media_maps = {}
+        try:
+            with get_db() as conn_m:
+                cur_m = conn_m.cursor()
+                media_maps = _load_product_media_maps(cur_m)
+        except Exception:
+            media_maps = {}
+
         doc_pages = []
         for s_idx, s in enumerate(sheets):
             cols = int(s.get("cols") or preset.get("cols") or 3)
@@ -10350,6 +10615,14 @@ def api_crea_volantino_wizard():
                             price_color = "#0284c7"
                         elif "carne" in cat_title.lower() or "carne" in tipo:
                             price_color = "#e11d48"
+
+                    media_match = _lookup_product_media(
+                        media_maps,
+                        prod_id=p.get("id") or p.get("prodotto_id"),
+                        codice=str(p.get("codice") or ""),
+                        nome=str(p.get("nome") or ""),
+                    )
+                    img_final, zoom_str, pos_x_str, pos_y_str = _resolve_cell_media_with_db(p, media_match)
                         
                     cell_data = {
                         "codice": str(p.get("codice", "")),
@@ -10386,14 +10659,15 @@ def api_crea_volantino_wizard():
                         "bgTransparent": str(cell_styles.get("bgTransparent", "0")),
                         "shadow": str(cell_styles.get("shadow", "1")),
                         "imageFilter": str(cell_styles.get("imageFilter", "none")),
-                        "imageZoom": str(p.get("imageZoom", cell_styles.get("imageZoom", "1.0"))),
-                        "imagePosX": str(p.get("imagePosX", cell_styles.get("imagePosX", "50"))),
-                        "imagePosY": str(p.get("imagePosY", cell_styles.get("imagePosY", "50"))),
+                        "imageZoom": zoom_str,
+                        "imagePosX": pos_x_str,
+                        "imagePosY": pos_y_str,
                         "imageRadius": str(cell_styles.get("imageRadius", "6")),
                         "imagePadding": str(cell_styles.get("imagePadding", "4")),
                         "imageAspect": str(cell_styles.get("imageAspect", "contain")),
-                        "imgOriginal": str(p.get("immagine", "")),
-                        "imgNoBg": str(p.get("immagine", "")),
+                        "img": img_final,
+                        "imgOriginal": img_final,
+                        "imgNoBg": img_final,
                         "useNoBg": "1",
                         "showDesc": str(cell_styles.get("showDesc", "0"))
                     }
@@ -10498,45 +10772,44 @@ def salva_volantino_beta():
             )
             db.session.add(vol)
             
-        # Aggiorna lo zoom e le coordinate X/Y globali del prodotto nel database
+        # Aggiorna foto, zoom e coordinate X/Y globali del prodotto nel database per codice normalizzato
         if isinstance(layout, list):
             try:
                 with get_db() as conn:
                     cur = conn.cursor()
                     for page in layout:
                         for cell in page.get("cells", []):
-                            code = cell.get("codice")
-                            if code:
-                                zoom = cell.get("imageZoom", "1.0")
-                                pos_x = cell.get("imagePosX", "50")
-                                pos_y = cell.get("imagePosY", "50")
-                                try:
-                                    zoom_val = float(zoom)
-                                    pos_x_val = int(pos_x)
-                                    pos_y_val = int(pos_y)
-                                except Exception:
-                                    zoom_val = 1.0
-                                    pos_x_val = 50
-                                    pos_y_val = 50
-                                img_src = cell.get("img") or cell.get("imgOriginal") or cell.get("imgNoBg") or ""
-                                img_filename = None
-                                if "/static/uploads/volantino_prodotti/" in img_src:
-                                    img_filename = img_src.split("/static/uploads/volantino_prodotti/")[-1].split("?")[0]
-                                elif img_src and not img_src.startswith("data:") and not img_src.startswith("http") and "/" not in img_src:
-                                    img_filename = img_src
+                            code = str(cell.get("codice") or "").strip()
+                            titolo_cell = str(cell.get("titolo") or cell.get("nome") or "").strip()
+                            img_src = cell.get("img") or cell.get("imgOriginal") or cell.get("imgNoBg") or ""
+                            img_filename = _extract_local_product_img_filename(img_src)
+                            if not code and (not img_filename or _is_placeholder_product_title(titolo_cell)):
+                                continue
 
-                                if img_filename:
-                                    cur.execute("""
-                                        UPDATE prodotti 
-                                        SET img_zoom = %s, img_pos_x = %s, img_pos_y = %s, immagine = %s
-                                        WHERE codice = %s
-                                    """, (zoom_val, pos_x_val, pos_y_val, img_filename, code))
-                                else:
-                                    cur.execute("""
-                                        UPDATE prodotti 
-                                        SET img_zoom = %s, img_pos_x = %s, img_pos_y = %s
-                                        WHERE codice = %s
-                                    """, (zoom_val, pos_x_val, pos_y_val, code))
+                            zoom_val, pos_x_val, pos_y_val = _parse_img_zoom_pos(
+                                zoom=cell.get("imageZoom", "1.0"),
+                                pos_x=cell.get("imagePosX", "50"),
+                                pos_y=cell.get("imagePosY", "50"),
+                            )
+                            if zoom_val is None:
+                                zoom_val = 1.0
+                            if pos_x_val is None:
+                                pos_x_val = 50
+                            if pos_y_val is None:
+                                pos_y_val = 50
+
+                            has_custom_dim = bool(img_filename) or abs(zoom_val - 1.0) > 1e-4 or pos_x_val != 50 or pos_y_val != 50
+                            _upsert_product_image_meta(
+                                cur,
+                                conn,
+                                codice=code,
+                                titolo=titolo_cell,
+                                image_filename=img_filename,
+                                img_zoom=zoom_val,
+                                img_pos_x=pos_x_val,
+                                img_pos_y=pos_y_val,
+                                allow_create=bool(code and has_custom_dim),
+                            )
                     conn.commit()
             except Exception as dberr:
                 print(f"Errore aggiornamento coordinate prodotti nel db di produzione: {dberr}")
@@ -10994,7 +11267,8 @@ def api_genera_promo_cliente(cliente_id):
             
             # Recuperiamo i prodotti in promo_mensile lavorati da questo cliente
             cur.execute("""
-                SELECT p.id, p.nome, p.immagine, cp.prezzo_offerta, cp.prezzo_attuale
+                SELECT p.id, p.codice, p.nome, p.immagine, p.img_zoom, p.img_pos_x, p.img_pos_y,
+                       cp.prezzo_offerta, cp.prezzo_attuale
                 FROM clienti_prodotti cp
                 JOIN prodotti p ON p.id = cp.prodotto_id
                 JOIN promozioni_pdf promo ON promo.prodotto_id = p.id
@@ -11018,13 +11292,7 @@ def api_genera_promo_cliente(cliente_id):
                 grid_cells = []
                 cell_counter = 1
                 for p in chunk:
-                    img_path = ""
-                    if p['immagine']:
-                        if p['immagine'].startswith("http") or p['immagine'].startswith("/static/"):
-                            img_path = p['immagine']
-                        else:
-                            img_path = f"/static/uploads/volantino_prodotti/{p['immagine']}"
-                            
+                    img_path = _format_product_img_url(p.get('immagine') or "")
                     # Usa il prezzo offerta se c'è, altrimenti l'attuale
                     prezzo_val = p['prezzo_offerta'] if p['prezzo_offerta'] else p['prezzo_attuale']
                     prezzo_str = f"€ {prezzo_val}" if prezzo_val else ""
@@ -11032,7 +11300,11 @@ def api_genera_promo_cliente(cliente_id):
                     grid_cells.append({
                         "id": f"cell_{cell_counter}", "colSpan": 1, "rowSpan": 1,
                         "isHidden": False, "productId": p['id'],
+                        "codice": p.get('codice') or "",
                         "name": p['nome'], "price": prezzo_str, "img": img_path,
+                        "imageZoom": _format_img_zoom_str(p.get('img_zoom'), "1.0"),
+                        "imagePosX": str(int(p['img_pos_x'])) if p.get('img_pos_x') is not None else "50",
+                        "imagePosY": str(int(p['img_pos_y'])) if p.get('img_pos_y') is not None else "50",
                         "bgColor": "#ffffff", "nameColor": "#000000", "priceColor": "#e60000"
                     })
                     cell_counter += 1

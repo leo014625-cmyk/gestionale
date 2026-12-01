@@ -4702,6 +4702,50 @@ def execute_batch_action_internal(action_dict: dict) -> dict:
         default_logo = cfg.get("default_header_logo", "")
         cell_styles = preset.get("cellStyles", {}) if isinstance(preset.get("cellStyles"), dict) else {}
 
+        def _ai_media_score(rd: dict) -> tuple:
+            im = str(rd.get("immagine") or "").strip()
+            z = rd.get("img_zoom")
+            cz = 0
+            if z is not None:
+                try:
+                    if abs(float(z) - 1.0) > 1e-4:
+                        cz = 1
+                except Exception:
+                    pass
+            return (1 if im else 0, cz, int(rd.get("id") or 0))
+
+        media_by_id, media_by_code, media_by_code_nozero, media_by_name = {}, {}, {}, {}
+        if _GET_DB:
+            try:
+                with _GET_DB() as conn_m:
+                    cur_m = conn_m.cursor()
+                    cur_m.execute("""
+                        SELECT id, codice, nome, immagine, img_zoom, img_pos_x, img_pos_y
+                        FROM prodotti
+                        WHERE COALESCE(eliminato, FALSE) = FALSE
+                    """)
+                    for rr in cur_m.fetchall():
+                        rd = dict(rr) if isinstance(rr, dict) else {
+                            "id": rr[0], "codice": rr[1], "nome": rr[2],
+                            "immagine": rr[3], "img_zoom": rr[4], "img_pos_x": rr[5], "img_pos_y": rr[6]
+                        }
+                        if rd.get("id") is not None:
+                            media_by_id[int(rd["id"])] = rd
+                        sc = _ai_media_score(rd)
+                        if rd.get("codice"):
+                            ck = str(rd["codice"]).strip().upper()
+                            if ck and (ck not in media_by_code or sc > _ai_media_score(media_by_code[ck])):
+                                media_by_code[ck] = rd
+                            ck_nz = ck.lstrip("0")
+                            if ck_nz and (ck_nz not in media_by_code_nozero or sc > _ai_media_score(media_by_code_nozero[ck_nz])):
+                                media_by_code_nozero[ck_nz] = rd
+                        if rd.get("nome"):
+                            nk = str(rd["nome"]).strip().upper()
+                            if nk and (nk not in media_by_name or sc > _ai_media_score(media_by_name[nk])):
+                                media_by_name[nk] = rd
+            except Exception:
+                pass
+
         doc_pages = []
         for i in range(0, len(active_items), per_page):
             chunk = active_items[i:i + per_page]
@@ -4747,16 +4791,69 @@ def execute_batch_action_internal(action_dict: dict) -> dict:
                     prz_str = f"{prz_val:.2f}".replace(".", ",") if prz_val > 0 else ""
                     um_val = str(p.get("um") or "PZ").strip().upper()
                     full_price = f"€ {prz_str} / {um_val}" if (prz_str and um_val) else (f"€ {prz_str}" if prz_str else "")
-                    img_url = str(p.get("immagine") or "")
+                    img_url = str(p.get("immagine") or "").strip()
+
+                    pid_raw = p.get("prodotto_id") or p.get("id")
+                    cod_raw = str(p.get("codice") or "").strip()
+                    nom_raw = str(p.get("nome") or "").strip()
+                    db_m = None
+                    if pid_raw is not None and str(pid_raw).strip() != "":
+                        try:
+                            db_m = media_by_id.get(int(pid_raw))
+                        except Exception:
+                            db_m = None
+                    if cod_raw:
+                        cu = cod_raw.upper()
+                        db_c = media_by_code.get(cu) or media_by_code_nozero.get(cu.lstrip("0"))
+                        if db_c and (not db_m or (not db_m.get("immagine") and db_c.get("immagine"))):
+                            db_m = db_c
+                    if not db_m and nom_raw:
+                        db_m = media_by_name.get(nom_raw.upper())
+
+                    if not img_url and db_m and db_m.get("immagine"):
+                        raw_im = str(db_m["immagine"]).strip()
+                        img_url = raw_im if raw_im.startswith(("http://", "https://", "/", "data:")) else f"/static/uploads/volantino_prodotti/{raw_im}"
+
+                    raw_z = p.get("imageZoom")
+                    if raw_z is not None and str(raw_z).strip() not in ("", "1", "1.0", "1.00"):
+                        try:
+                            z_f = round(max(0.3, min(3.5, float(str(raw_z).replace(",", ".")))), 2)
+                            zoom_str = f"{z_f:.1f}" if abs(z_f - round(z_f, 1)) < 1e-6 else f"{z_f:.2f}"
+                        except Exception:
+                            zoom_str = "1.0"
+                    elif db_m and db_m.get("img_zoom") is not None:
+                        try:
+                            z_f = round(max(0.3, min(3.5, float(db_m["img_zoom"]))), 2)
+                            zoom_str = f"{z_f:.1f}" if abs(z_f - round(z_f, 1)) < 1e-6 else f"{z_f:.2f}"
+                        except Exception:
+                            zoom_str = "1.0"
+                    else:
+                        zoom_str = "1.0"
+
+                    raw_px = p.get("imagePosX")
+                    if raw_px is not None and str(raw_px).strip() not in ("", "50"):
+                        pos_x_str = str(raw_px).strip()
+                    elif db_m and db_m.get("img_pos_x") is not None:
+                        pos_x_str = str(int(db_m["img_pos_x"]))
+                    else:
+                        pos_x_str = "50"
+
+                    raw_py = p.get("imagePosY")
+                    if raw_py is not None and str(raw_py).strip() not in ("", "50"):
+                        pos_y_str = str(raw_py).strip()
+                    elif db_m and db_m.get("img_pos_y") is not None:
+                        pos_y_str = str(int(db_m["img_pos_y"]))
+                    else:
+                        pos_y_str = "50"
 
                     price_color = cell_styles.get("priceColor", "#e11d48")
                     if "pesce" in tipo:
                         price_color = "#0284c7"
 
                     cell_data = {
-                        "codice": str(p.get("codice", "")),
-                        "titolo": str(p.get("nome", "")),
-                        "nome": str(p.get("nome", "")),
+                        "codice": cod_raw,
+                        "titolo": nom_raw,
+                        "nome": nom_raw,
                         "descrizione": "",
                         "prezzo": full_price,
                         "oldPrice": "",
@@ -4788,9 +4885,9 @@ def execute_batch_action_internal(action_dict: dict) -> dict:
                         "bgTransparent": "0",
                         "shadow": "1",
                         "imageFilter": "none",
-                        "imageZoom": "1.0",
-                        "imagePosX": "50",
-                        "imagePosY": "50",
+                        "imageZoom": zoom_str,
+                        "imagePosX": pos_x_str,
+                        "imagePosY": pos_y_str,
                         "imageRadius": "6",
                         "imagePadding": "4",
                         "imageAspect": "contain",
