@@ -504,9 +504,9 @@
         <label class="form-label" for="statoSelect">Stato Cliente</label>
         <select id="statoSelect" name="stato" class="form-select" onchange="filtraPerStato(this.value)">
           <option value="">Tutti gli stati</option>
-          <option value="attivo" {% if request.args.get('stato') == 'attivo' %}selected{% endif %}>🟢 Solo Attivi</option>
-          <option value="bloccato" {% if request.args.get('stato') == 'bloccato' %}selected{% endif %}>🔴 Bloccati / A Rischio</option>
-          <option value="inattivo" {% if request.args.get('stato') == 'inattivo' %}selected{% endif %}>⚪ Inattivi</option>
+          <option value="attivo" {% if request.args.get('stato') == 'attivo' %}selected{% endif %}>🟢 Attivi (questo mese)</option>
+          <option value="bloccato" {% if request.args.get('stato') == 'bloccato' %}selected{% endif %}>🔴 Bloccati (dal mese prec.)</option>
+          <option value="inattivo" {% if request.args.get('stato') == 'inattivo' %}selected{% endif %}>⚪ Inattivi (60+ gg)</option>
         </select>
       </div>
 

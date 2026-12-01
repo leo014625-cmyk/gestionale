@@ -682,7 +682,10 @@
   <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
     <div class="modal-content">
       <div class="modal-header">
-        <h5 class="modal-title fw-bold text-danger"><i class="bi bi-person-x-fill me-2"></i>Clienti Bloccati</h5>
+        <div>
+          <h5 class="modal-title fw-bold text-danger"><i class="bi bi-person-x-fill me-2"></i>Clienti Bloccati</h5>
+          <div class="small text-muted">Nessun acquisto questo mese (&lt; 60 gg)</div>
+        </div>
         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
       </div>
       <div class="modal-body">
@@ -692,7 +695,7 @@
               <div class="list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2 border-danger-subtle" style="border-left: 4px solid var(--danger) !important;">
                 <div>
                   <h6 class="fw-bold mb-0 text-danger">{{ c.nome }}</h6>
-                  <small class="text-muted">Ultimo fatturato: 
+                  <small class="text-muted">Ultimo acquisto: 
                     {% if c.ultimo_fatturato and c.ultimo_fatturato is string %}
                       {{ c.ultimo_fatturato }}
                     {% elif c.ultimo_fatturato %}
@@ -725,7 +728,10 @@
   <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
     <div class="modal-content">
       <div class="modal-header">
-        <h5 class="modal-title fw-bold text-warning"><i class="bi bi-person-dash-fill me-2"></i>Clienti Inattivi</h5>
+        <div>
+          <h5 class="modal-title fw-bold text-warning"><i class="bi bi-person-dash-fill me-2"></i>Clienti Inattivi</h5>
+          <div class="small text-muted">Nessun acquisto da 60+ gg</div>
+        </div>
         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
       </div>
       <div class="modal-body">
@@ -735,7 +741,7 @@
               <div class="list-group-item d-flex justify-content-between align-items-center flex-wrap gap-2 border-warning-subtle" style="border-left: 4px solid var(--warning) !important;">
                 <div>
                   <h6 class="fw-bold mb-0">{{ c.nome }}</h6>
-                  <small class="text-muted">Ultimo fatturato:
+                  <small class="text-muted">Ultimo acquisto:
                     {% if c.ultimo_fatturato and c.ultimo_fatturato is string %}
                       {{ c.ultimo_fatturato }}
                     {% elif c.ultimo_fatturato %}

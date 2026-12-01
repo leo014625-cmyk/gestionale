@@ -889,6 +889,8 @@ def build_next_day_orders_report(target_date: date = None) -> dict:
 
     with _GET_DB() as conn:
         cur = conn.cursor()
+        import ai_agent
+        dyn_statuses = ai_agent.compute_client_dynamic_statuses(cur, oggi=oggi)
         cur.execute("""
             SELECT id, nome, zona, telefono, COALESCE(stato, '') AS stato,
                    giorno_visita_standard, giorni_consegna_standard, ora_visita_standard, frequenza_visita
@@ -923,7 +925,10 @@ def build_next_day_orders_report(target_date: date = None) -> dict:
             if tot_f > 0:
                 ordini_by_cid[cid_f] = ordini_by_cid.get(cid_f, 0.0) + tot_f
 
-    active_clients = [c for c in clienti_rows if str(c.get("stato") or "").strip().lower() != "inattivo"]
+    active_clients = [
+        c for c in clienti_rows
+        if dyn_statuses.get(int(c["id"]), {}).get("stato", "inattivo") != "inattivo"
+    ]
     seen_visite_cids = set()
 
     for c in active_clients:
@@ -1058,6 +1063,8 @@ def build_revenue_mtd_comparison_report(ref_date: date = None) -> dict:
 
     with _GET_DB() as conn:
         cur = conn.cursor()
+        import ai_agent
+        dyn_statuses = ai_agent.compute_client_dynamic_statuses(cur, oggi=oggi)
         cur.execute("SELECT id, nome, zona, COALESCE(stato, '') AS stato FROM clienti ORDER BY nome")
         clients = {int(r["id"]): dict(r) for r in cur.fetchall()}
 
@@ -1131,7 +1138,7 @@ def build_revenue_mtd_comparison_report(ref_date: date = None) -> dict:
         if v_cur > 0 or v_prev_per > 0 or v_prev_full > 0:
             diff = round(v_cur - v_prev_per, 2)
             diff_pct = round((diff / v_prev_per) * 100.0, 1) if v_prev_per > 0 else (100.0 if v_cur > 0 else 0.0)
-            stato_cli = str(cli.get("stato") or "").strip().lower()
+            stato_cli = dyn_statuses.get(cid, {}).get("stato", "inattivo")
             per_client.append({
                 "cliente_id": cid,
                 "cliente_nome": cli["nome"],
@@ -1323,8 +1330,12 @@ def match_generic_products_pdf(pdf_path: str = None, raw_text: str = "", pre_ite
 
     with _GET_DB() as conn:
         cur = conn.cursor()
+        import ai_agent
+        dyn_statuses = ai_agent.compute_client_dynamic_statuses(cur)
         cur.execute("SELECT id, nome, zona, telefono, COALESCE(stato, '') AS stato FROM clienti ORDER BY nome")
         clients_map = {int(r["id"]): dict(r) for r in cur.fetchall()}
+        for cid_m, cm in clients_map.items():
+            cm["stato_dinamico"] = dyn_statuses.get(cid_m, {}).get("stato", "inattivo")
 
         cur.execute("SELECT id, codice, nome, prezzo FROM prodotti WHERE COALESCE(eliminato, FALSE) = FALSE")
         by_code = {}
@@ -1393,7 +1404,7 @@ def match_generic_products_pdf(pdf_path: str = None, raw_text: str = "", pre_ite
         matched_clients_for_item = []
         for cid, c_list in client_prods.items():
             cli = clients_map.get(cid)
-            if not cli or str(cli.get("stato") or "").lower() == "inattivo":
+            if not cli or str(cli.get("stato_dinamico") or cli.get("stato") or "").lower() == "inattivo":
                 continue
             found_cp = None
             match_kind = ""
@@ -1776,7 +1787,7 @@ def _process_pdf_as_order(chat_id, cfg: dict, pdf_path: str = None, raw_text: st
     pid = _save_pending_file(chat_id, filename, "awaiting_order_client", raw_text, p_ord)
     snap = ai_agent.get_db_snapshot()
     top_cli = sorted(
-        [c for c in snap.get("clienti", []) if str(c.get("stato") or "").lower() != "inattivo"],
+        [c for c in snap.get("clienti", []) if str(c.get("stato_dinamico") or c.get("stato") or "").lower() != "inattivo"],
         key=lambda x: -float(x.get("fatturato_totale") or 0.0),
     )[:8]
 

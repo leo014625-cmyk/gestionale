@@ -572,57 +572,16 @@ def aggiorna_fatturato_totale(id, cur=None):
                 cur_db.execute(query_fb, (id, id))
                 db.commit()
 
-def _get_client_dynamic_statuses(cur):
+def _get_client_dynamic_statuses_detailed(cur, oggi=None):
+    """Restituisce {cliente_id: {'stato': ..., 'ultimo_acquisto': date|None, 'giorni_senza_acquisto': int|None}} in tempo reale."""
+    from ai_agent import compute_client_dynamic_statuses
+    return compute_client_dynamic_statuses(cur, oggi=oggi)
+
+
+def _get_client_dynamic_statuses(cur, oggi=None):
     """Restituisce {cliente_id: 'attivo'|'bloccato'|'inattivo'} coerente in tutto il gestionale."""
-    oggi = datetime.today()
-    mese_corrente = oggi.month
-    anno_corrente = oggi.year
-    mese_prec = 12 if mese_corrente == 1 else mese_corrente - 1
-    anno_prec = anno_corrente - 1 if mese_corrente == 1 else anno_corrente
-    mese_due_fa = 12 if mese_corrente <= 2 else mese_corrente - 2
-    anno_due_fa = anno_corrente - 1 if mese_corrente <= 2 else anno_corrente
-
-    cur.execute('''
-        SELECT
-            c.id,
-            COALESCE(c.stato, '') AS stato_db,
-            COALESCE(SUM(CASE WHEN f.mese = %s AND f.anno = %s THEN f.totale ELSE 0 END), 0) AS tot_corr,
-            COALESCE(SUM(CASE WHEN f.mese = %s AND f.anno = %s THEN f.totale ELSE 0 END), 0) AS tot_prec,
-            COALESCE(SUM(CASE WHEN f.mese = %s AND f.anno = %s THEN f.totale ELSE 0 END), 0) AS tot_due
-        FROM clienti c
-        LEFT JOIN fatturato f ON c.id = f.cliente_id
-        GROUP BY c.id, c.stato
-    ''', (mese_corrente, anno_corrente, mese_prec, anno_prec, mese_due_fa, anno_due_fa))
-
-    status_map = {}
-    for r in cur.fetchall():
-        st_db = (r['stato_db'] or '').strip().lower()
-        if st_db == 'inattivo':
-            status_map[r['id']] = 'inattivo'
-        elif float(r['tot_corr'] or 0) > 0 or float(r['tot_prec'] or 0) > 0:
-            status_map[r['id']] = 'attivo'
-        elif float(r['tot_due'] or 0) > 0:
-            status_map[r['id']] = 'bloccato'
-        else:
-            status_map[r['id']] = 'inattivo'
-
-    # Considera attivi i clienti che hanno ordini settimanali negli ultimi 60 giorni
-    # (solo se non marcati esplicitamente inattivi nel DB)
-    try:
-        cur.execute('''
-            SELECT DISTINCT fs.cliente_id
-            FROM fatturato_settimanale fs
-            JOIN clienti c ON c.id = fs.cliente_id
-            WHERE COALESCE(LOWER(c.stato), '') != 'inattivo'
-              AND fs.totale > 0
-              AND fs.data_inizio >= (CURRENT_DATE - INTERVAL '60 days')
-        ''')
-        for r in cur.fetchall():
-            status_map[r['cliente_id']] = 'attivo'
-    except Exception:
-        pass
-
-    return status_map
+    details = _get_client_dynamic_statuses_detailed(cur, oggi=oggi)
+    return {cid: info["stato"] for cid, info in details.items()}
 
 try:
     init_db()
@@ -649,16 +608,18 @@ def index():
                     (mese_corrente, anno_corrente))
         fatturato_corrente = cur.fetchone()['totale']
 
-        # Fatturato precedente (es. Maggio)
-        mese_prec = 12 if mese_corrente == 1 else mese_corrente - 1
-        anno_prec = anno_corrente - 1 if mese_corrente == 1 else anno_corrente
+        # Fatturato precedente
+        dt_mese_prec = primo_giorno_mese_corrente - relativedelta(months=1)
+        mese_prec = dt_mese_prec.month
+        anno_prec = dt_mese_prec.year
         cur.execute('SELECT COALESCE(SUM(totale),0) as totale FROM fatturato WHERE mese=%s AND anno=%s',
                     (mese_prec, anno_prec))
         fatturato_precedente = cur.fetchone()['totale']
 
-        # Fatturato due mesi fa (es. Aprile)
-        mese_due_fa = 12 if mese_corrente <= 2 else mese_corrente - 2
-        anno_due_fa = anno_corrente - 1 if mese_corrente <= 2 else anno_corrente
+        # Fatturato due mesi fa
+        dt_due_fa = primo_giorno_mese_corrente - relativedelta(months=2)
+        mese_due_fa = dt_due_fa.month
+        anno_due_fa = dt_due_fa.year
         cur.execute('SELECT COALESCE(SUM(totale),0) as totale FROM fatturato WHERE mese=%s AND anno=%s',
                     (mese_due_fa, anno_due_fa))
         fatturato_due_mesi_fa = cur.fetchone()['totale']
@@ -681,26 +642,9 @@ def index():
         ]
         clienti_nuovi = len(clienti_nuovi_rows)
 
-        # Clienti bloccati / inattivi
-        mese_due_fa = 12 if mese_corrente <= 2 else mese_corrente - 2
-        anno_due_fa = anno_corrente - 1 if mese_corrente <= 2 else anno_corrente
-
-        cur.execute('''
-            SELECT 
-                c.id, 
-                c.nome,
-                COALESCE(c.stato, '') AS stato_db,
-                COALESCE(SUM(CASE WHEN f.mese = %s AND f.anno = %s THEN f.totale ELSE 0 END), 0) AS totale_corrente,
-                COALESCE(SUM(CASE WHEN f.mese = %s AND f.anno = %s THEN f.totale ELSE 0 END), 0) AS totale_prec,
-                COALESCE(SUM(CASE WHEN f.mese = %s AND f.anno = %s THEN f.totale ELSE 0 END), 0) AS totale_due_mesi_fa
-            FROM clienti c
-            LEFT JOIN fatturato f ON c.id = f.cliente_id
-            GROUP BY c.id, c.nome, c.stato
-        ''', (
-            mese_corrente, anno_corrente,
-            mese_prec, anno_prec,
-            mese_due_fa, anno_due_fa
-        ))
+        # Stato clienti in tempo reale (attivo nel mese, bloccato < 60gg, inattivo >= 60gg)
+        status_details = _get_client_dynamic_statuses_detailed(cur)
+        cur.execute('SELECT id, nome FROM clienti ORDER BY nome')
         clienti_status_rows = cur.fetchall()
 
         clienti_bloccati_dettaglio = []
@@ -708,26 +652,29 @@ def index():
         has_active_or_blocked_clients = False
 
         for row in clienti_status_rows:
-            st_db = (row['stato_db'] or '').strip().lower()
-            totale_corrente = row['totale_corrente']
-            totale_prec = row['totale_prec']
-            totale_due_mesi_fa = row['totale_due_mesi_fa']
-
-            if st_db == 'inattivo':
-                stato = 'inattivo'
-            elif totale_corrente > 0 or totale_prec > 0:
-                stato = 'attivo'
-            elif totale_due_mesi_fa > 0:
-                stato = 'bloccato'
-            else:
-                stato = 'inattivo'
+            cid = row['id']
+            info = status_details.get(cid, {'stato': 'inattivo', 'ultimo_acquisto': None, 'giorni_senza_acquisto': None})
+            stato = info['stato']
+            last_dt = info['ultimo_acquisto']
+            giorni_senza = info['giorni_senza_acquisto']
 
             if stato in ('attivo', 'bloccato'):
                 has_active_or_blocked_clients = True
             if stato == 'bloccato':
-                clienti_bloccati_dettaglio.append({'id': row['id'], 'nome': row['nome']})
+                clienti_bloccati_dettaglio.append({
+                    'id': cid,
+                    'nome': row['nome'],
+                    'ultimo_fatturato': last_dt,
+                    'giorni_senza_acquisto': giorni_senza,
+                })
             if stato in ('bloccato', 'inattivo'):
-                clienti_bloccati_inattivi_dettaglio.append({'id': row['id'], 'nome': row['nome'], 'stato': stato})
+                clienti_bloccati_inattivi_dettaglio.append({
+                    'id': cid,
+                    'nome': row['nome'],
+                    'stato': stato,
+                    'ultimo_fatturato': last_dt,
+                    'giorni_senza_acquisto': giorni_senza,
+                })
 
         # Prodotti inseriti
         cur.execute('''
@@ -834,13 +781,15 @@ def clienti():
     oggi = datetime.today()
     mese_corrente = oggi.month
     anno_corrente = oggi.year
-    mese_prec = 12 if mese_corrente == 1 else mese_corrente - 1
-    anno_prec = anno_corrente - 1 if mese_corrente == 1 else anno_corrente
-    mese_due_fa = 12 if mese_corrente <= 2 else mese_corrente - 2
-    anno_due_fa = anno_corrente - 1 if mese_corrente <= 2 else anno_corrente
+    primo_del_mese = datetime(anno_corrente, mese_corrente, 1)
+    dt_prec = primo_del_mese - relativedelta(months=1)
+    dt_due = primo_del_mese - relativedelta(months=2)
+    mese_prec, anno_prec = dt_prec.month, dt_prec.year
+    mese_due_fa, anno_due_fa = dt_due.month, dt_due.year
 
     with get_db() as db:
         cur = db.cursor()
+        status_details = _get_client_dynamic_statuses_detailed(cur)
         # Singola query ottimizzata per estrarre i clienti, dati commerciali e il fatturato aggregato
         query = '''
             SELECT 
@@ -921,11 +870,8 @@ def clienti():
             totale_mese_prec = float(row['totale_mese_prec'] or 0.0)
             totale_due_mesi_fa = float(row['totale_due_mesi_fa'] or 0.0)
 
-            st_db = (row.get('stato_db') or '').strip().lower()
-            stato = ('inattivo' if st_db == 'inattivo'
-                     else 'attivo' if (totale_mese_corrente > 0 or totale_mese_prec > 0)
-                     else 'bloccato' if totale_due_mesi_fa > 0
-                     else 'inattivo')
+            st_info = status_details.get(c_id, {'stato': 'inattivo', 'ultimo_acquisto': None, 'giorni_senza_acquisto': None})
+            stato = st_info['stato']
             stati_clienti[c_id] = stato
 
             # Calcola andamento (trend mensile: mese precedente rispetto a due mesi fa)
@@ -996,7 +942,9 @@ def clienti():
                 'fatturato_precedente': totale_mese_prec,
                 'fatturato_due_mesi_fa': totale_due_mesi_fa,
                 'andamento': andamento,
-                'stato': stato
+                'stato': stato,
+                'ultimo_acquisto': st_info.get('ultimo_acquisto'),
+                'giorni_senza_acquisto': st_info.get('giorni_senza_acquisto'),
             })
 
         clienti_per_zona = defaultdict(list)
@@ -1845,11 +1793,9 @@ def cliente_scheda(id):
         totale_due_mesi_fa = cur.fetchone()['coalesce']
 
         variazione_fatturato_cliente = ((totale_prec - totale_due_mesi_fa) / totale_due_mesi_fa * 100) if totale_due_mesi_fa else None
-        st_db_cli = (cliente.get('stato') or '').strip().lower()
-        stato_cliente = ('inattivo' if st_db_cli == 'inattivo'
-                         else 'attivo' if (totale_corrente > 0 or totale_prec > 0)
-                         else 'bloccato' if totale_due_mesi_fa > 0
-                         else 'inattivo')
+        status_details_cli = _get_client_dynamic_statuses_detailed(cur)
+        st_info_cli = status_details_cli.get(id, {'stato': 'inattivo', 'ultimo_acquisto': None, 'giorni_senza_acquisto': None})
+        stato_cliente = st_info_cli['stato']
 
         cur.execute('''
             SELECT anno, mese, SUM(totale) AS totale
@@ -2004,12 +1950,25 @@ def cliente_scheda(id):
                 'testo': "Non è ancora stato generato un listino comparativo personalizzato. Usa il comparatore per analizzare il risparmio rispetto alla concorrenza e quantificare il fatturato atteso."
             })
         if stato_cliente == 'bloccato':
+            last_dt = st_info_cli.get('ultimo_acquisto')
+            gg = st_info_cli.get('giorni_senza_acquisto')
+            extra_dt = f" (ultimo acquisto il {last_dt.strftime('%d/%m/%Y')}, {gg} giorni fa)" if last_dt else ""
             raccomandazioni_commerciali.append({
                 'tipo': 'alert',
                 'icon': 'bi-exclamation-triangle-fill',
                 'color': 'danger',
-                'titolo': 'Rischio Churn / Cliente Dormiente',
-                'testo': "Nessun acquisto registrato negli ultimi 60 giorni. Pianifica una chiamata o una visita prioritaria per verificare la situazione e riattivare le forniture."
+                'titolo': 'Cliente Bloccato (Fermo dal Mese Precedente)',
+                'testo': f"Nessun acquisto registrato in questo mese{extra_dt}. Pianifica una chiamata o una visita prioritaria prima che superi i 60 giorni di inattività."
+            })
+        elif stato_cliente == 'inattivo' and st_info_cli.get('ultimo_acquisto'):
+            last_dt = st_info_cli.get('ultimo_acquisto')
+            gg = st_info_cli.get('giorni_senza_acquisto')
+            raccomandazioni_commerciali.append({
+                'tipo': 'alert',
+                'icon': 'bi-clock-history',
+                'color': 'secondary',
+                'titolo': 'Cliente Inattivo (60+ Giorni Senza Acquisti)',
+                'testo': f"Nessun acquisto da {gg} giorni (ultimo il {last_dt.strftime('%d/%m/%Y')}). Cliente classificato automaticamente come inattivo finché non effettua un nuovo ordine."
             })
 
     return render_template(

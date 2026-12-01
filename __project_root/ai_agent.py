@@ -5,6 +5,7 @@ import csv
 import io
 import json
 import uuid
+import calendar
 import zipfile
 import tempfile
 import xml.etree.ElementTree as ET
@@ -483,6 +484,165 @@ GIORNI_DA_NOME = {
 }
 
 
+def _to_date_only(val):
+    """Converte datetime/date/stringa ISO o DD/MM/YYYY in date, oppure None."""
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    s = str(val).strip()
+    if not s or s.lower() in ("none", "null"):
+        return None
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y"):
+        try:
+            return datetime.strptime(s[:10], fmt).date()
+        except Exception:
+            pass
+    return None
+
+
+def compute_client_dynamic_statuses(cur, oggi: date = None) -> dict:
+    """
+    Calcola in tempo reale lo stato di tutti i clienti (PostgreSQL + SQLite):
+    - 'attivo': ha acquistato nel mese solare corrente (fatturato o fatturato_settimanale > 0)
+    - 'bloccato': non ha ancora acquistato nel mese corrente, ma l'ultimo acquisto risale a < 60 giorni
+    - 'inattivo': non acquista da >= 60 giorni, non ha mai acquistato, oppure stato='inattivo' in DB
+    Restituisce {cliente_id: {'stato': ..., 'ultimo_acquisto': date|None, 'giorni_senza_acquisto': int|None}}.
+    """
+    oggi = _to_date_only(oggi) or date.today()
+    anno_corr = oggi.year
+    mese_corr = oggi.month
+
+    cur.execute("SELECT id, COALESCE(stato, '') AS stato_db FROM clienti")
+    cli_rows = [dict(r) for r in (cur.fetchall() or [])]
+
+    bought_this_month = set()
+    last_purchase = {}
+    fs_months_by_cid = {}
+
+    def _upd_last(cid_val, dt_val):
+        if dt_val is None:
+            return
+        if dt_val > oggi:
+            dt_val = oggi
+        prev = last_purchase.get(cid_val)
+        if prev is None or dt_val > prev:
+            last_purchase[cid_val] = dt_val
+
+    # 1. Acquisti granulari in tempo reale (fatturato_settimanale)
+    try:
+        cur.execute("""
+            SELECT cliente_id, mese, anno, totale, data_inizio, data_fine, data_inserimento
+            FROM fatturato_settimanale
+            WHERE COALESCE(totale, 0) > 0
+        """)
+        for r in (cur.fetchall() or []):
+            cid = int(r["cliente_id"])
+            d_in = _to_date_only(r.get("data_inizio"))
+            d_fi = _to_date_only(r.get("data_fine"))
+            d_ins = _to_date_only(r.get("data_inserimento"))
+            r_anno = int(r["anno"]) if r.get("anno") else (d_in.year if d_in else (d_fi.year if d_fi else 0))
+            r_mese = int(r["mese"]) if r.get("mese") else (d_in.month if d_in else (d_fi.month if d_fi else 0))
+
+            if r_anno and r_mese:
+                fs_months_by_cid.setdefault(cid, set()).add((r_anno, r_mese))
+            if d_in:
+                fs_months_by_cid.setdefault(cid, set()).add((d_in.year, d_in.month))
+            if d_fi:
+                fs_months_by_cid.setdefault(cid, set()).add((d_fi.year, d_fi.month))
+
+            is_cur_month = (
+                (r_anno == anno_corr and r_mese == mese_corr)
+                or (d_in is not None and d_in.year == anno_corr and d_in.month == mese_corr and d_in <= oggi)
+                or (
+                    d_fi is not None
+                    and d_fi.year == anno_corr
+                    and d_fi.month == mese_corr
+                    and (
+                        (d_ins is not None and d_ins.year == anno_corr and d_ins.month == mese_corr and d_ins <= oggi)
+                        or (d_ins is None and d_in is not None and d_in <= oggi <= d_fi)
+                    )
+                )
+            )
+            if is_cur_month:
+                bought_this_month.add(cid)
+
+            eff_dt = None
+            if d_in and d_fi:
+                if d_in <= oggi <= d_fi:
+                    if d_ins is not None and d_in <= d_ins <= oggi:
+                        eff_dt = d_ins
+                    elif is_cur_month:
+                        eff_dt = oggi
+                    else:
+                        eff_dt = min(d_in, oggi)
+                else:
+                    eff_dt = min(d_fi, oggi)
+            else:
+                raw_dt = d_in or d_fi or d_ins
+                if raw_dt is not None:
+                    eff_dt = min(raw_dt, oggi)
+                elif r_anno and r_mese and 1 <= r_mese <= 12:
+                    eff_dt = min(date(r_anno, r_mese, calendar.monthrange(r_anno, r_mese)[1]), oggi)
+            _upd_last(cid, eff_dt)
+    except Exception:
+        try:
+            cur.connection.rollback()
+        except Exception:
+            pass
+
+    # 2. Fatturato mensile aggregato (fatturato) — le date esatte di fatturato_settimanale prevalgono sullo stesso mese
+    try:
+        cur.execute("""
+            SELECT cliente_id, mese, anno, SUM(COALESCE(totale, 0)) AS tot
+            FROM fatturato
+            WHERE COALESCE(totale, 0) > 0
+            GROUP BY cliente_id, mese, anno
+        """)
+        for r in (cur.fetchall() or []):
+            cid = int(r["cliente_id"])
+            m = int(r.get("mese") or 0)
+            a = int(r.get("anno") or 0)
+            if not (a > 0 and 1 <= m <= 12):
+                continue
+            if a == anno_corr and m == mese_corr:
+                bought_this_month.add(cid)
+                if (a, m) not in fs_months_by_cid.get(cid, set()):
+                    _upd_last(cid, oggi)
+            else:
+                if (a, m) not in fs_months_by_cid.get(cid, set()):
+                    month_end = min(date(a, m, calendar.monthrange(a, m)[1]), oggi)
+                    _upd_last(cid, month_end)
+    except Exception:
+        try:
+            cur.connection.rollback()
+        except Exception:
+            pass
+
+    out = {}
+    for row in cli_rows:
+        cid = int(row["id"])
+        st_db = str(row.get("stato_db") or "").strip().lower()
+        last_dt = last_purchase.get(cid)
+        giorni = (oggi - last_dt).days if last_dt is not None else None
+        if st_db == "inattivo":
+            stato = "inattivo"
+        elif cid in bought_this_month:
+            stato = "attivo"
+        elif last_dt is not None and giorni is not None and giorni < 60:
+            stato = "bloccato"
+        else:
+            stato = "inattivo"
+        out[cid] = {
+            "stato": stato,
+            "ultimo_acquisto": last_dt,
+            "giorni_senza_acquisto": giorni,
+        }
+    return out
+
+
 def get_db_snapshot():
     """Carica l'intero stato del gestionale: categorie, clienti, prodotti, visite, ordini, fatturato, comparatore."""
     oggi = date.today()
@@ -498,6 +658,14 @@ def get_db_snapshot():
 
         cur.execute("SELECT * FROM clienti ORDER BY nome")
         clienti = [dict(r) for r in cur.fetchall()]
+
+        status_details = compute_client_dynamic_statuses(cur, oggi=oggi)
+        for c in clienti:
+            st_info = status_details.get(int(c["id"]), {})
+            c["stato_dinamico"] = st_info.get("stato") or "inattivo"
+            last_dt = st_info.get("ultimo_acquisto")
+            c["ultimo_acquisto"] = last_dt.isoformat() if last_dt else ""
+            c["giorni_senza_acquisto"] = st_info.get("giorni_senza_acquisto")
 
         cur.execute("""
             SELECT p.id, p.codice, p.nome, p.prezzo, p.immagine, p.categoria_id, c.nome AS categoria_nome
@@ -2154,31 +2322,14 @@ def get_revenue_growth_opportunities(snapshot: dict = None) -> dict:
         for r in cur.fetchall():
             worked_by_client.setdefault(int(r["cliente_id"]), []).append(dict(r))
 
-        # Determina i clienti NON inattivi (con fatturato nei 3 mesi recenti o ordini negli ultimi 90 gg)
-        oggi = date.today()
-        m_corr, a_corr = oggi.month, oggi.year
-        m_prec = 12 if m_corr == 1 else m_corr - 1
-        a_prec = a_corr - 1 if m_corr == 1 else a_corr
-        m_due = 12 if m_corr <= 2 else m_corr - 2
-        a_due = a_corr - 1 if m_corr <= 2 else a_corr
-
-        cur.execute("""
-            SELECT DISTINCT cliente_id FROM fatturato
-            WHERE totale > 0 AND (
-                (mese = %s AND anno = %s) OR
-                (mese = %s AND anno = %s) OR
-                (mese = %s AND anno = %s)
-            )
-            UNION
-            SELECT DISTINCT cliente_id FROM fatturato_settimanale
-            WHERE totale > 0 AND data_inizio >= (CURRENT_DATE - INTERVAL '90 days')
-        """, (m_corr, a_corr, m_prec, a_prec, m_due, a_due))
-        non_inactive_ids = {int(r["cliente_id"]) for r in cur.fetchall()}
+        # Determina i clienti NON inattivi in tempo reale (< 60 gg o acquistato nel mese corrente)
+        dyn_statuses = compute_client_dynamic_statuses(cur)
+        non_inactive_ids = {cid for cid, info in dyn_statuses.items() if info.get("stato") != "inattivo"}
 
     for c in snapshot.get("clienti", []):
         cid = int(c["id"])
-        st_db = (c.get("stato") or "").strip().lower()
-        if st_db == "inattivo" or cid not in non_inactive_ids:
+        st_dyn = (c.get("stato_dinamico") or "").strip().lower() or dyn_statuses.get(cid, {}).get("stato", "inattivo")
+        if st_dyn == "inattivo" or cid not in non_inactive_ids:
             continue
         worked = worked_by_client.get(cid, [])
         fat_tot = float(c.get("fatturato_totale") or 0.0)
@@ -3365,8 +3516,20 @@ def query_gestionale_info(tipo: str, params: dict, snapshot: dict, history: list
         vis_lines = ", ".join([f"{v['data_visita']} ({v.get('ora_visita') or '--:--'})" for v in vis_cli[:4]]) or "Nessuna visita"
         comp_lines = ", ".join([f"#{c['id']} (-{float(c.get('percentuale_risparmio') or 0):.1f}%, € {float(c.get('risparmio_anno') or 0):,.0f}/anno)" for c in comp_cli[:4]]) or "Nessuna comparazione"
 
+        st_dyn = (target.get("stato_dinamico") or "inattivo").lower()
+        st_lbl_map = {
+            "attivo": "🟢 Attivo (ha acquistato questo mese)",
+            "bloccato": "🔴 Bloccato (fermo dal mese prec., < 60 gg)",
+            "inattivo": "⚪ Inattivo (nessun acquisto da 60+ gg)",
+        }
+        st_lbl = st_lbl_map.get(st_dyn, "⚪ Inattivo")
+        last_dt_s = target.get("ultimo_acquisto") or ""
+        gg_s = target.get("giorni_senza_acquisto")
+        last_info = f" · Ultimo acquisto: `{last_dt_s}` ({gg_s} gg fa)" if last_dt_s else " · Nessun acquisto registrato"
+
         summary = (
             f"👤 **Scheda Completa: [{target['nome']}](/clienti/{cid})**\n"
+            f"- **Stato**: {st_lbl}{last_info}\n"
             f"- **Zona**: {target.get('zona') or 'N/D'} | **Tel**: `{target.get('telefono') or 'N/D'}` | **Email**: `{target.get('email') or 'N/D'}`\n"
             f"- **Giro Visita**: {giro_lbl} ({target.get('ora_visita_standard') or '--:--'}) | **Consegne**: {consegne_lbl}\n"
             f"- **Fatturato Totale**: **€ {float(target.get('fatturato_totale') or 0):,.2f}**\n"
@@ -3659,6 +3822,44 @@ def query_gestionale_info(tipo: str, params: dict, snapshot: dict, history: list
     if tipo == "statistiche_generali":
         q_low = query_txt.lower()
         prods = snapshot["prodotti"]
+        attivi_cli = [c for c in snapshot["clienti"] if c.get("stato_dinamico") == "attivo"]
+        bloccati_cli = [c for c in snapshot["clienti"] if c.get("stato_dinamico") == "bloccato"]
+        inattivi_cli = [c for c in snapshot["clienti"] if c.get("stato_dinamico") == "inattivo"]
+
+        if "bloccat" in q_low:
+            b_lines = "\n".join([
+                f"- **[{c['nome']}](/clienti/{c['id']})** ({c.get('zona') or 'N/D'}) — Ultimo acquisto: `{c.get('ultimo_acquisto') or 'N/D'}` ({c.get('giorni_senza_acquisto')} gg fa)"
+                for c in bloccati_cli[:25]
+            ]) or "- Ottimo! Nessun cliente in stato **Bloccato** al momento."
+            return {
+                "ok": True,
+                "tipo": tipo,
+                "summary_markdown": f"🔴 **Clienti Bloccati ({len(bloccati_cli)})** (fermi dal mese precedente, < 60 giorni):\n{b_lines}",
+                "data": {"bloccati": len(bloccati_cli), "attivi": len(attivi_cli), "inattivi": len(inattivi_cli)},
+            }
+        if "inattiv" in q_low:
+            i_lines = "\n".join([
+                f"- **[{c['nome']}](/clienti/{c['id']})** ({c.get('zona') or 'N/D'}) — " + (f"Ultimo acquisto: `{c['ultimo_acquisto']}` ({c.get('giorni_senza_acquisto')} gg fa)" if c.get("ultimo_acquisto") else "Mai acquistato")
+                for c in inattivi_cli[:25]
+            ]) or "- Nessun cliente in stato **Inattivo**."
+            return {
+                "ok": True,
+                "tipo": tipo,
+                "summary_markdown": f"⚪ **Clienti Inattivi ({len(inattivi_cli)})** (nessun acquisto da 60+ giorni):\n{i_lines}",
+                "data": {"bloccati": len(bloccati_cli), "attivi": len(attivi_cli), "inattivi": len(inattivi_cli)},
+            }
+        if "client" in q_low and "attiv" in q_low and "miglior" not in q_low and "top" not in q_low:
+            a_lines = "\n".join([
+                f"- **[{c['nome']}](/clienti/{c['id']})** ({c.get('zona') or 'N/D'}) — Ultimo acquisto: `{c.get('ultimo_acquisto') or 'Questo mese'}` · Totale: **€ {float(c.get('fatturato_totale') or 0):,.2f}**"
+                for c in attivi_cli[:25]
+            ]) or "- Nessun cliente ha ancora acquistato nel mese corrente."
+            return {
+                "ok": True,
+                "tipo": tipo,
+                "summary_markdown": f"🟢 **Clienti Attivi nel Mese Corrente ({len(attivi_cli)})** (su {len(snapshot['clienti'])} totali · 🔴 Bloccati: {len(bloccati_cli)} · ⚪ Inattivi: {len(inattivi_cli)}):\n{a_lines}",
+                "data": {"attivi": len(attivi_cli), "bloccati": len(bloccati_cli), "inattivi": len(inattivi_cli)},
+            }
+
         if any(k in q_low for k in ("più costoso", "piu costoso", "più caro", "piu caro", "prezzo massimo", "costano di più")):
             top_p = sorted([p for p in prods if parse_price_value(p.get("prezzo")) > 0], key=lambda x: -parse_price_value(x.get("prezzo")))[:10]
             lines = "\n".join([f"- `{p.get('codice') or 'S/C'}` **{p['nome']}** ({p.get('categoria_nome') or 'N/D'}) — **€ {parse_price_value(p.get('prezzo')):.2f}**" for p in top_p])
@@ -3674,12 +3875,20 @@ def query_gestionale_info(tipo: str, params: dict, snapshot: dict, history: list
             "tipo": tipo,
             "summary_markdown": (
                 f"📋 **Quadro Completo del Gestionale HoReCa**:\n"
-                f"- 👥 **Clienti**: **{len(snapshot['clienti'])}** in **{len(snapshot.get('zone') or [])}** zone\n"
+                f"- 👥 **Clienti**: **{len(snapshot['clienti'])}** in **{len(snapshot.get('zone') or [])}** zone "
+                f"(🟢 Attivi mese: **{len(attivi_cli)}** · 🔴 Bloccati < 60gg: **{len(bloccati_cli)}** · ⚪ Inattivi 60+gg: **{len(inattivi_cli)}**)\n"
                 f"- 📦 **Prodotti a catalogo**: **{len(prods)}** ({len(snapshot['prodotti_senza_categoria'])} senza categoria) in **{len(snapshot['categorie'])}** categorie\n"
                 f"- 💶 **Fatturato Totale**: **€ {tot_fat:,.2f}** · **Ordini Settimana #{snapshot['settimana_corrente']}**: **€ {tot_sett:,.2f}**\n"
                 f"- ⏳ **Prodotti in scadenza**: **{snapshot.get('scadenze_count', 0)}** · 🎨 **Volantini**: **{snapshot.get('volantini_count', 0)}** · ⚖️ **Comparatori**: **{len(snapshot['comparazioni'])}**"
             ),
-            "data": {"totale_clienti": len(snapshot["clienti"]), "totale_prodotti": len(prods), "fatturato_totale": round(tot_fat, 2)},
+            "data": {
+                "totale_clienti": len(snapshot["clienti"]),
+                "clienti_attivi": len(attivi_cli),
+                "clienti_bloccati": len(bloccati_cli),
+                "clienti_inattivi": len(inattivi_cli),
+                "totale_prodotti": len(prods),
+                "fatturato_totale": round(tot_fat, 2),
+            },
         }
 
     # ricerca_libera (default universale su tutto il gestionale)
@@ -3730,8 +3939,13 @@ def answer_universal_site_question(question: str, snapshot: dict, history: list 
     if any(k in q_low for k in ("mese scorso", "mese precedente", "stesso periodo", "rispetto al mese", "andamento fatturato", "confronto fatturato")):
         return query_gestionale_info("confronto_fatturato", {"query": q}, snapshot, history=history, page_context=page_context)["summary_markdown"]
 
-    # 3. Domanda mirata a un cliente specifico (anche via cognome/nome parziale o history)
+    # 2b. Stato clienti globale (solo se la domanda riguarda l'elenco/conteggio generale, non un cliente specifico)
     cli_hit = _fuzzy_find_client(q, snapshot["clienti"], page_client_id=page_client_id, history=history)
+    if any(k in q_low for k in ("bloccat", "inattiv")) or ("client" in q_low and "attiv" in q_low):
+        if not cli_hit or any(k in q_low for k in ("elenco", "lista", "quali ", "quant", "tutti i ")):
+            return query_gestionale_info("statistiche_generali", {"query": q}, snapshot, history=history, page_context=page_context)["summary_markdown"]
+
+    # 3. Domanda mirata a un cliente specifico (anche via cognome/nome parziale o history)
     if cli_hit and not any(k in q_low for k in ("elenco clienti", "lista clienti", "tutti i clienti", "top clienti", "migliori clienti")):
         return query_gestionale_info("cliente_completo", {"cliente_nome": cli_hit["nome"], "query": q}, snapshot, history=history, page_context=page_context)["summary_markdown"]
 
@@ -3753,7 +3967,7 @@ def answer_universal_site_question(question: str, snapshot: dict, history: list 
     if any(k in q_low for k in ("ordin", "chi manca")):
         ordinati_ids = {o["cliente_id"] for o in snapshot["ordini_settimana"] if float(o.get("totale") or 0) > 0}
         tot_sett = sum(float(o.get("totale") or 0) for o in snapshot["ordini_settimana"])
-        mancanti = [c for c in snapshot["clienti"] if c["id"] not in ordinati_ids][:12]
+        mancanti = [c for c in snapshot["clienti"] if c["id"] not in ordinati_ids and c.get("stato_dinamico") != "inattivo"][:12]
         ord_lines = "\n".join([f"- **[{o['cliente_nome']}](/clienti/{o['cliente_id']})**: **€ {float(o.get('totale') or 0):,.2f}**" for o in snapshot["ordini_settimana"] if float(o.get("totale") or 0) > 0]) or "- Nessun ordine registrato per questa settimana."
         manc_lines = ", ".join([f"**[{c['nome']}](/clienti/{c['id']})**" for c in mancanti]) or "Nessuno"
         return (
