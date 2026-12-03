@@ -16,24 +16,32 @@
 <div class="container-fluid px-0">
 <div class="executive-hero d-flex flex-wrap align-items-center justify-content-between gap-3">
   <div>
-    <span class="badge rounded-pill px-3 py-1 fw-semibold mb-2 d-inline-block" style="background: rgba(255,255,255,0.14); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.2); font-size: 0.72rem;">
-      <i class="bi bi-pencil-square text-warning me-1"></i>MODIFICA ANAGRAFICA &amp; LISTINO
+    <span class="hero-eyebrow mb-2">
+      <i class="bi bi-pencil-square text-info"></i> Modifica Anagrafica &amp; Listino
     </span>
-    <h1 class="display-6 fw-bold mb-1">{{ cliente.nome }}</h1>
-    <p class="mb-0" style="color: rgba(226,232,240,0.82);">Aggiorna dati commerciali, prodotti lavorati, import PDF e giri di consegna.</p>
+    <h1 class="h2 fw-bold mb-1">{{ cliente.nome }}</h1>
+    <p class="mb-0" style="color: rgba(203,213,225,0.82); font-size: 0.92rem;">Aggiorna dati commerciali, prodotti lavorati, import PDF e giri di consegna.</p>
   </div>
-  <div class="d-flex flex-wrap gap-2">
-    <a href="{{ url_for('clienti') }}" class="btn rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2"
-       style="background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.2);">
-      <i class="bi bi-arrow-left"></i> Indietro
-    </a>
-    <a href="{{ url_for('comparatore_listino', cliente_id=cliente.id) }}" class="btn btn-light rounded-4 px-3 py-2 fw-bold d-flex align-items-center gap-2 shadow-sm" title="Apri comparatore e genera preventivo PDF con i prodotti assegnati">
-      <i class="bi bi-file-earmark-pdf-fill text-danger"></i> Comparatore &amp; Preventivo
-    </a>
-    <button form="form-modifica-cliente" class="btn btn-success rounded-4 px-4 py-2 fw-bold d-flex align-items-center gap-2 shadow-sm">
-      <i class="bi bi-save-fill"></i> Salva
+  <div class="d-flex flex-wrap align-items-center gap-2">
+    <button form="form-modifica-cliente" class="btn hero-primary-btn">
+      <i class="bi bi-check2-circle text-primary"></i> Salva Modifiche
     </button>
+    <a href="{{ url_for('comparatore_listino', cliente_id=cliente.id) }}" class="btn hero-glass-btn" title="Apri comparatore e genera preventivo PDF con i prodotti assegnati">
+      <i class="bi bi-file-earmark-pdf text-info"></i> Comparatore
+    </a>
+    <a href="{{ url_for('cliente_scheda', id=cliente.id) }}" class="btn hero-glass-btn">
+      <i class="bi bi-arrow-left"></i> Scheda
+    </a>
   </div>
+</div>
+
+<!-- Quick Section Jump Navigation -->
+<div class="pro-jump-nav">
+  <a href="#sec-import-pdf" class="pro-jump-link"><i class="bi bi-filetype-pdf text-primary"></i> Import PDF</a>
+  <a href="#sec-dati-base" class="pro-jump-link"><i class="bi bi-person-vcard text-primary"></i> Dati Base</a>
+  <a href="#sec-pianificazione" class="pro-jump-link"><i class="bi bi-calendar-event text-primary"></i> Consegne &amp; Visite</a>
+  <a href="#sec-fatturato" class="pro-jump-link"><i class="bi bi-graph-up text-primary"></i> Storico Fatturato</a>
+  <a href="#sec-prodotti" class="pro-jump-link"><i class="bi bi-box-seam text-primary"></i> Listino Prodotti</a>
 </div>
 
 {# ✅ FORM SEPARATO PER IMPORT PDF (NO FORM ANNIDATO!) #}
@@ -43,13 +51,13 @@
       enctype="multipart/form-data"></form>
 
 {# ✅ CARD IMPORT PDF FUORI DAL FORM PRINCIPALE #}
-<div class="card shadow-sm rounded-4 mb-4">
-  <div class="card-header border-bottom pt-3 px-4">
+<div class="card mb-4" id="sec-import-pdf">
+  <div class="card-header px-4">
     <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
       <div>
-        <h5 class="mb-0"><i class="bi bi-magic me-2"></i>Import PDF prodotti lavorati</h5>
+        <h5 class="mb-0 fw-bold fs-6"><i class="bi bi-filetype-pdf me-2 text-primary"></i>Import PDF Prodotti Lavorati</h5>
         <div class="text-muted small">
-          Carica un PDF con <b>codice + nome prodotto</b>. Se il prodotto non esiste, viene creato automaticamente e assegnato come <b>Lavorato</b>.
+          Carica un PDF con <b>codice + nome prodotto</b>: i nuovi articoli vengono creati e segnati come <b>Lavorati</b>.
         </div>
       </div>
       <span class="badge text-bg-light border" id="pdf-badge">Nessun file</span>
@@ -57,7 +65,7 @@
   </div>
 
   <div class="card-body px-4 pb-4">
-    <div class="d-flex flex-wrap gap-2 align-items-center">
+    <div class="pro-dropzone d-flex flex-wrap gap-2 align-items-center justify-content-between">
       <input type="file"
              name="pdf"
              id="pdf-input"
@@ -67,21 +75,23 @@
              required
              form="form-import-pdf">
 
-      <button type="submit"
-              class="btn btn-primary"
-              id="btn-import-pdf"
-              form="form-import-pdf">
-        <i class="bi bi-upload"></i> Importa e assegna
-      </button>
+      <div class="d-flex flex-wrap gap-2">
+        <button type="submit"
+                class="btn btn-primary rounded-3"
+                id="btn-import-pdf"
+                form="form-import-pdf">
+          <i class="bi bi-upload me-1"></i> Importa e assegna
+        </button>
 
-      <a class="btn btn-outline-secondary"
-         href="{{ url_for('modifica_cliente', id=cliente.id) }}">
-        <i class="bi bi-arrow-clockwise"></i> Aggiorna pagina
-      </a>
+        <a class="btn btn-outline-secondary rounded-3"
+           href="{{ url_for('modifica_cliente', id=cliente.id) }}">
+          <i class="bi bi-arrow-clockwise"></i> Aggiorna
+        </a>
+      </div>
     </div>
 
     <div class="small text-muted mt-2">
-      Suggerimento: se il PDF è una <b>scansione</b> (immagine), potrebbe non estrarre i codici. In quel caso attiviamo il fallback OCR/AI.
+      Suggerimento: se il PDF è una <b>scansione</b> (immagine), il sistema attiva automaticamente il fallback OCR/AI.
     </div>
   </div>
 </div>
@@ -194,8 +204,11 @@
   <input type="hidden" name="prodotti_modificati" id="prodotti_modificati" value="0">
 
   <!-- DATI BASE -->
-  <div class="card shadow-sm rounded-4 mb-4">
-    <div class="card-body">
+  <div class="card mb-4" id="sec-dati-base">
+    <div class="card-header px-4">
+      <h5 class="mb-0 fw-bold fs-6"><i class="bi bi-person-vcard me-2 text-primary"></i>Dati Anagrafici &amp; Stato</h5>
+    </div>
+    <div class="card-body px-4 pb-4">
 
       <div class="row g-3">
         <div class="col-md-6">
@@ -264,7 +277,7 @@
   </div>
 
   <!-- PIANIFICAZIONE CONSEGNE E VISITE -->
-  <div class="card shadow-sm rounded-4 mb-4">
+  <div class="card mb-4" id="sec-pianificazione">
     <div class="card-header border-bottom pt-3 px-4">
       <h5 class="mb-0"><i class="bi bi-calendar-event me-2 text-primary"></i>Pianificazione Consegne e Visite</h5>
       <div class="text-muted small">Configura i giorni di scarico merci e la programmazione delle visite ricorrenti.</div>
@@ -349,7 +362,7 @@
   </div>
 
   <!-- FATTURATO -->
-  <div class="card shadow-sm rounded-4 mb-4">
+  <div class="card mb-4" id="sec-fatturato">
     <div class="card-header border-bottom pt-3 px-4">
       <div>
         <h5 class="mb-0"><i class="bi bi-graph-up me-2"></i>Gestione Fatturato</h5>
@@ -463,7 +476,7 @@
   </div>
 
   <!-- PRODOTTI TOOL BUTTON -->
-  <div class="card shadow-sm rounded-4 mb-4">
+  <div class="card mb-4" id="sec-prodotti">
     <div class="card-body p-4 text-center">
       <div class="mb-3">
         <h5 class="fw-bold mb-1"><i class="bi bi-box-seam text-primary me-2"></i>Listino Prodotti Personalizzato</h5>

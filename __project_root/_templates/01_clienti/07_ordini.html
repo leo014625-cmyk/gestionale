@@ -10,13 +10,13 @@
     background-color: var(--card-bg);
     border: 1px solid var(--border-color);
     border-radius: var(--radius);
-    padding: 1.25rem 1.4rem;
+    padding: 1.15rem 1.3rem;
     box-shadow: var(--shadow-sm);
     display: flex;
     align-items: center;
     justify-content: space-between;
     height: 100%;
-    transition: transform 0.25s, box-shadow 0.25s;
+    transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
     position: relative;
     overflow: hidden;
   }
@@ -25,8 +25,8 @@
     position: absolute;
     top: 0;
     left: 0;
-    width: 4px;
-    height: 100%;
+    right: 0;
+    height: 2.5px;
   }
   .orders-kpi-card-primary::before { background: var(--primary); }
   .orders-kpi-card-success::before { background: var(--success); }
@@ -36,6 +36,7 @@
   .orders-kpi-card:hover {
     transform: translateY(-2px);
     box-shadow: var(--shadow-md);
+    border-color: var(--primary-border);
   }
 
   /* Weekly Board Columns */
@@ -141,40 +142,48 @@
   <div class="executive-hero d-flex flex-wrap justify-content-between align-items-center gap-3">
     <div>
       <div class="d-flex align-items-center gap-2 mb-2">
-        <span class="badge rounded-pill px-3 py-1 font-monospace fw-semibold" style="background: rgba(255,255,255,0.14); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.2); font-size: 0.72rem;">LOGISTICA &amp; VENDITE GIORNALIERE</span>
-        <span class="small" style="color: rgba(226,232,240,0.8);">• Settimana {{ settimana_num }} / {{ anno_target }}</span>
+        <span class="hero-eyebrow"><i class="bi bi-truck text-info"></i> Logistica &amp; Vendite</span>
+        <span class="small" style="color: rgba(203,213,225,0.78);">• Settimana {{ settimana_num }} / {{ anno_target }}</span>
       </div>
-      <h1 class="display-6 fw-bold mb-1">Ordini &amp; Centro Operativo</h1>
-      <p class="mb-0" style="color: rgba(226,232,240,0.8);">Carica gli ordini giornalieri PDF/Mobile, gestisci il tabellone scarichi e monitora i clienti mancanti.</p>
+      <h1 class="h2 fw-bold mb-1">Ordini &amp; Centro Operativo</h1>
+      <p class="mb-0" style="color: rgba(203,213,225,0.82); font-size: 0.92rem;">Carica ordini giornalieri PDF, gestisci il tabellone scarichi e sollecita i clienti mancanti.</p>
     </div>
 
-    <!-- Actions & Week Switcher -->
+    <!-- Clean Grouped Actions & Week Switcher -->
     <div class="d-flex flex-wrap align-items-center gap-2">
-      <div class="btn-group rounded-4 shadow-sm" role="group">
-        <a href="{{ url_for('ordini_settimanali', offset=offset_settimane - 1) }}" class="btn btn-light rounded-start-4 px-3 py-2 fw-semibold" title="Settimana precedente">
+      <div class="btn-group" role="group" style="border-radius: 12px; overflow: hidden; border: 1px solid rgba(255,255,255,0.16);">
+        <a href="{{ url_for('ordini_settimanali', offset=offset_settimane - 1) }}" class="btn hero-glass-btn rounded-0 border-0 px-2.5" title="Settimana precedente">
           <i class="bi bi-chevron-left"></i>
         </a>
-        <a href="{{ url_for('ordini_settimanali', offset=0) }}" class="btn {% if offset_settimane == 0 %}btn-warning text-dark{% else %}btn-light{% endif %} px-3 py-2 fw-bold">
+        <a href="{{ url_for('ordini_settimanali', offset=0) }}" class="btn {% if offset_settimane == 0 %}hero-primary-btn{% else %}hero-glass-btn{% endif %} rounded-0 border-0 px-3">
           Settimana Attuale
         </a>
-        <a href="{{ url_for('ordini_settimanali', offset=offset_settimane + 1) }}" class="btn btn-light rounded-end-4 px-3 py-2 fw-semibold" title="Settimana successiva">
+        <a href="{{ url_for('ordini_settimanali', offset=offset_settimane + 1) }}" class="btn hero-glass-btn rounded-0 border-0 px-2.5" title="Settimana successiva">
           <i class="bi bi-chevron-right"></i>
         </a>
       </div>
 
-      <a href="{{ url_for('listini_hub') }}" class="btn btn-info text-dark rounded-4 px-3 py-2 fw-bold d-flex align-items-center gap-2 shadow-sm">
-        <i class="bi bi-tags-fill"></i> Listini (Pesce, Scadenze, Variazioni)
+      <a href="{{ url_for('listini_hub') }}" class="btn hero-primary-btn">
+        <i class="bi bi-tags-fill text-primary"></i> Hub Listini
       </a>
 
-      <a href="{{ url_for('download_ordini_pdf') }}" class="btn rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2"
-         style="background: rgba(255,255,255,0.14); color: #fff; border: 1px solid rgba(255,255,255,0.22);">
-        <i class="bi bi-file-earmark-pdf"></i> Programma PDF
-      </a>
-
-      <a href="{{ url_for('clienti') }}" class="btn rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2"
-         style="background: rgba(255,255,255,0.1); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.18);">
-        <i class="bi bi-people"></i> Clienti
-      </a>
+      <div class="dropdown">
+        <button class="btn hero-glass-btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+          <i class="bi bi-three-dots"></i> Altro
+        </button>
+        <ul class="dropdown-menu dropdown-menu-end">
+          <li>
+            <a class="dropdown-item" href="{{ url_for('download_ordini_pdf') }}">
+              <i class="bi bi-file-earmark-pdf text-danger"></i> Scarica Programma PDF
+            </a>
+          </li>
+          <li>
+            <a class="dropdown-item" href="{{ url_for('clienti') }}">
+              <i class="bi bi-people text-primary"></i> Anagrafica Clienti
+            </a>
+          </li>
+        </ul>
+      </div>
     </div>
   </div>
 
@@ -232,25 +241,26 @@
   <!-- ======================================================================
        CENTRO OPERATIVO GIORNALIERO: CARICA ORDINI PDF / MOBILE
        ====================================================================== -->
-  <div id="centro-operativo" class="card rounded-4 border shadow-sm mb-4 overflow-hidden" style="background-color: var(--card-bg);">
-    <div class="p-3 px-4 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2"
-         style="background: linear-gradient(135deg, rgba(67, 56, 202, 0.08) 0%, rgba(2, 132, 199, 0.08) 100%);">
+  <div id="centro-operativo" class="card mb-4 overflow-hidden">
+    <div class="card-header px-4 d-flex flex-wrap justify-content-between align-items-center gap-2">
       <div>
         <div class="d-flex align-items-center gap-2">
-          <span class="badge bg-primary rounded-pill">⚡ CENTRO OPERATIVO ORDINI</span>
-          <span class="small text-muted d-none d-sm-inline">Mobile • PDF • WhatsApp • Telegram • AI</span>
+          <span class="badge bg-primary-subtle text-primary border border-primary-subtle rounded-pill px-2.5 py-1" style="font-size: 0.69rem; letter-spacing: 0.05em;">
+            <i class="bi bi-lightning-charge-fill me-1"></i>CENTRO OPERATIVO ORDINI
+          </span>
+          <span class="small text-muted d-none d-sm-inline">Mobile · PDF · WhatsApp · Telegram · AI</span>
         </div>
-        <h5 class="fw-bold mb-0 mt-1">Carica Ordini Giornalieri (PDF o Testo Rapido)</h5>
+        <h5 class="fw-bold mb-0 mt-1 fs-6">Carica Ordini Giornalieri (PDF o Testo Rapido)</h5>
       </div>
       <div class="d-flex flex-wrap gap-2 align-items-center">
-        <a href="{{ url_for('listini_hub', tab='pesce') }}" class="btn btn-outline-info btn-sm rounded-pill fw-semibold">
-          <i class="bi bi-water me-1"></i>Offerta Pesce Locale
+        <a href="{{ url_for('listini_hub', tab='pesce') }}" class="btn btn-outline-secondary btn-sm rounded-pill fw-semibold">
+          <i class="bi bi-water text-info me-1"></i>Pesce Locale
         </a>
-        <a href="{{ url_for('listini_hub', tab='scadenze') }}" class="btn btn-outline-warning text-dark btn-sm rounded-pill fw-semibold">
-          <i class="bi bi-hourglass-split me-1"></i>Scadenze &amp; 4×4
+        <a href="{{ url_for('listini_hub', tab='scadenze') }}" class="btn btn-outline-secondary btn-sm rounded-pill fw-semibold">
+          <i class="bi bi-hourglass-split text-warning me-1"></i>Scadenze 4×4
         </a>
-        <a href="{{ url_for('listini_hub', tab='variazioni') }}" class="btn btn-outline-success btn-sm rounded-pill fw-semibold">
-          <i class="bi bi-graph-down-arrow me-1"></i>Variazione Prezzi
+        <a href="{{ url_for('listini_hub', tab='variazioni') }}" class="btn btn-outline-secondary btn-sm rounded-pill fw-semibold">
+          <i class="bi bi-graph-down-arrow text-success me-1"></i>Variazione Prezzi
         </a>
       </div>
     </div>
@@ -260,20 +270,20 @@
       <div id="pane-ordine-giornaliero">
         <div class="row g-3">
           <div class="col-12 col-lg-6">
-            <form id="formDailyOrderUpload" class="p-3 rounded-4 border bg-body-tertiary">
+            <form id="formDailyOrderUpload" class="p-3 rounded-4 border" style="background: var(--surface-subtle);">
               <h6 class="fw-bold mb-2 d-flex align-items-center gap-2">
-                <i class="bi bi-cloud-arrow-up-fill text-primary fs-5"></i>
+                <i class="bi bi-cloud-arrow-up text-primary fs-5"></i>
                 <span>Inserisci Ordine Giornaliero (da PDF, Smartphone o Testo)</span>
               </h6>
               <p class="small text-muted mb-3">
-                Carica il PDF dell'ordine (anche più PDF insieme) o incolla i prodotti: il sistema aggiorna in automatico i <strong>prodotti lavorati dal cliente</strong>, il fatturato e ti mostra subito i <strong>prodotti abituali che il cliente ha dimenticato di ordinare</strong>.
+                Carica uno o più PDF d'ordine o incolla i prodotti: aggiorna automaticamente <strong>prodotti lavorati</strong>, fatturato e segnala i <strong>prodotti abituali dimenticati</strong>.
               </p>
 
               <div class="row g-2 mb-2">
                 <div class="col-12 col-md-7">
                   <label class="form-label small fw-bold mb-1">Cliente (opzionale se scritto nel PDF)</label>
                   <select id="dailyOrdClienteSelect" name="cliente_id" class="form-select form-select-sm">
-                    <option value="">✨ Rileva automaticamente il cliente dal PDF / Testo</option>
+                    <option value="">Rileva automaticamente dal PDF / Testo</option>
                     {% for cli in (tutti_clienti or []) %}
                       <option value="{{ cli.id }}">{{ cli.nome }} ({{ cli.zona or 'N/D' }})</option>
                     {% endfor %}
@@ -285,8 +295,11 @@
                 </div>
               </div>
 
-              <div class="mb-2">
-                <label class="form-label small fw-bold mb-1">File PDF Ordine (da Cellulare o PC, anche multipli)</label>
+              <div class="pro-dropzone mb-2">
+                <label class="form-label small fw-bold mb-1 d-flex align-items-center gap-1.5">
+                  <i class="bi bi-filetype-pdf text-danger"></i>
+                  <span>File PDF Ordine (da Cellulare o PC, anche multipli)</span>
+                </label>
                 <input type="file" id="dailyOrdPdfInput" name="pdf_file" accept=".pdf" multiple class="form-control form-control-sm">
               </div>
 
@@ -304,8 +317,8 @@
                 <div class="col-6 col-sm-4">
                   <label class="form-label small fw-bold mb-1">Modalità Settimana</label>
                   <select id="dailyOrdModalita" name="modalita" class="form-select form-select-sm">
-                    <option value="aggiungi" selected>➕ Somma alla settimana</option>
-                    <option value="sostituisci">🔄 Sostituisci settimana</option>
+                    <option value="aggiungi" selected>Somma alla settimana</option>
+                    <option value="sostituisci">Sostituisci settimana</option>
                   </select>
                 </div>
                 <div class="col-12 col-sm-4">
@@ -318,16 +331,16 @@
           </div>
 
           <div class="col-12 col-lg-6">
-            <div id="dailyOrderResultBox" class="p-3 rounded-4 border h-100 d-flex flex-column justify-content-center">
+            <div id="dailyOrderResultBox" class="p-3.5 rounded-4 border h-100 d-flex flex-column justify-content-center">
               <div class="text-muted small">
-                <div class="fw-bold text-color mb-2"><i class="bi bi-phone-fill text-primary me-1"></i>Come caricare gli ordini in 5 secondi da Cellulare:</div>
-                <ul class="ps-3 mb-2">
+                <div class="fw-bold text-color mb-2"><i class="bi bi-phone text-primary me-1.5"></i>Come caricare gli ordini in 5 secondi da Cellulare:</div>
+                <ul class="ps-3 mb-3 d-flex flex-column gap-1.5">
                   <li><strong>Da Sito Mobile</strong>: tocca <em>"Ordini PDF"</em> nella barra in basso sul telefono e allega il PDF appena scaricato.</li>
-                  <li><strong>Da Assistente AI</strong>: apri il bottone viola <em>Assistente AI</em>, allega il PDF o incolla la lista prodotti.</li>
-                  <li><strong>Da WhatsApp / Telegram Bot</strong>: inoltra il PDF o scrivi <code>ORDINE NomeCliente ...</code> al webhook del bot.</li>
+                  <li><strong>Da Agente AI</strong>: apri il pannello <em>Agente AI</em>, allega il PDF o incolla la lista prodotti.</li>
+                  <li><strong>Da Bot Telegram</strong>: inoltra direttamente il PDF al tuo bot Telegram per aggiornare tutto in tempo reale.</li>
                 </ul>
-                <div class="p-2.5 rounded-3 bg-primary-subtle text-primary small fw-semibold">
-                  💡 Ogni ordine caricato segna automaticamente i prodotti come <strong>Lavorati</strong> sulla scheda del cliente e ti prepara il messaggio WhatsApp con i <strong>prodotti abituali dimenticati</strong> per aumentare subito il fatturato!
+                <div class="p-3 rounded-3 bg-primary-subtle text-primary small fw-medium border border-primary-subtle">
+                  <i class="bi bi-lightbulb-fill me-1.5"></i>Ogni ordine caricato aggiorna automaticamente i prodotti come <strong>Lavorati</strong> sulla scheda del cliente e prepara il messaggio WhatsApp con gli articoli abituali mancanti.
                 </div>
               </div>
             </div>
@@ -405,11 +418,11 @@
     </div>
 
     <div class="d-flex align-items-center gap-2">
-      <span class="small text-muted fw-semibold">Filtra stato:</span>
-      <div class="btn-group btn-group-sm" role="group">
-        <button type="button" class="btn btn-outline-secondary active" id="btnFiltroTutti" onclick="impostaFiltroStato('tutti')">Tutti</button>
-        <button type="button" class="btn btn-outline-warning" id="btnFiltroMancanti" onclick="impostaFiltroStato('mancanti')">Solo Mancanti</button>
-        <button type="button" class="btn btn-outline-success" id="btnFiltroOrdinati" onclick="impostaFiltroStato('ordinati')">Solo Confermati</button>
+      <span class="small text-muted fw-semibold d-none sm-inline">Stato:</span>
+      <div class="pro-segmented" role="group">
+        <button type="button" class="btn active" id="btnFiltroTutti" onclick="impostaFiltroStato('tutti')">Tutti</button>
+        <button type="button" class="btn" id="btnFiltroMancanti" onclick="impostaFiltroStato('mancanti')">Mancanti</button>
+        <button type="button" class="btn" id="btnFiltroOrdinati" onclick="impostaFiltroStato('ordinati')">Confermati</button>
       </div>
     </div>
   </div>

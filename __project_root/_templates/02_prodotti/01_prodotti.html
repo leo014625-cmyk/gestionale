@@ -32,16 +32,16 @@
 
   /* Editorial Category Grid Cards */
   .category-grid-card {
-    border-radius: 22px;
-    height: 295px;
+    border-radius: 18px;
+    height: 280px;
     position: relative;
     overflow: hidden;
     color: #ffffff;
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     box-shadow: var(--shadow-md);
-    transition: transform 0.32s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.32s ease;
+    transition: transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.28s ease;
     cursor: pointer;
-    background: #0f172a;
+    background: #0b1120;
   }
   .category-grid-bg {
     position: absolute;
@@ -52,51 +52,51 @@
     z-index: 0;
   }
   .category-grid-card:hover {
-    transform: translateY(-6px);
+    transform: translateY(-5px);
     box-shadow: var(--shadow-lg);
   }
   .category-grid-card:hover .category-grid-bg {
-    transform: scale(1.07);
+    transform: scale(1.06);
   }
 
   .category-overlay {
     position: absolute;
     inset: 0;
-    background: linear-gradient(180deg, rgba(15, 23, 42, 0.18) 0%, rgba(15, 23, 42, 0.42) 45%, rgba(2, 6, 23, 0.92) 100%);
+    background: linear-gradient(180deg, rgba(11, 17, 32, 0.14) 0%, rgba(11, 17, 32, 0.38) 46%, rgba(7, 11, 20, 0.92) 100%);
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    padding: 1.45rem 1.55rem;
+    padding: 1.35rem 1.45rem;
     z-index: 2;
-    transition: background 0.3s;
+    transition: background 0.28s;
   }
   .category-grid-card:hover .category-overlay {
-    background: linear-gradient(180deg, rgba(15, 23, 42, 0.12) 0%, rgba(15, 23, 42, 0.35) 45%, rgba(15, 23, 42, 0.88) 100%);
+    background: linear-gradient(180deg, rgba(11, 17, 32, 0.08) 0%, rgba(11, 17, 32, 0.32) 46%, rgba(7, 11, 20, 0.88) 100%);
   }
 
   .category-badge-chip {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 0.32rem 0.78rem;
+    padding: 0.28rem 0.72rem;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.14);
-    border: 1px solid rgba(255, 255, 255, 0.24);
+    background: rgba(15, 23, 42, 0.45);
+    border: 1px solid rgba(255, 255, 255, 0.2);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
-    font-size: 0.72rem;
+    font-size: 0.69rem;
     font-weight: 700;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
     width: fit-content;
-    color: #ffffff;
+    color: #f8fafc;
   }
   .category-arrow-pill {
     width: 34px;
     height: 34px;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.16);
-    border: 1px solid rgba(255, 255, 255, 0.24);
+    background: rgba(15, 23, 42, 0.45);
+    border: 1px solid rgba(255, 255, 255, 0.22);
     backdrop-filter: blur(8px);
     color: #ffffff;
     display: inline-flex;
@@ -107,14 +107,14 @@
   .category-grid-card:hover .category-arrow-pill {
     transform: translate(2px, -2px);
     background: #ffffff;
-    color: #0f172a;
+    color: #0b1120;
   }
 
   .category-title {
     font-family: 'Plus Jakarta Sans', 'Outfit', sans-serif;
-    font-size: 1.55rem;
+    font-size: 1.45rem;
     font-weight: 800;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.025em;
     margin-bottom: 0.35rem;
     color: #ffffff !important;
     text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
@@ -122,7 +122,7 @@
 
   /* Modals overrides */
   .modal-header-bg {
-    background: linear-gradient(135deg, #0f172a 0%, #312e81 55%, #4f46e5 100%);
+    background: linear-gradient(135deg, #0b1120 0%, #111827 55%, #1d4ed8 100%);
     color: #ffffff;
   }
   .modal-filter-sticky {
@@ -195,56 +195,57 @@
 <div class="container-fluid px-0">
 
   <!-- Modern Catalog Hero Header -->
-  <div class="executive-hero d-flex flex-wrap align-items-center justify-content-between gap-4">
+  <div class="executive-hero d-flex flex-wrap align-items-center justify-content-between gap-3">
     <div>
       <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-        <span class="badge rounded-pill px-3 py-1 fw-semibold" style="background: rgba(255,255,255,0.14); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.18); font-size: 0.72rem; letter-spacing: 0.06em;">
-          <i class="bi bi-box-seam-fill text-info me-1"></i>CATALOGO HORECA
-        </span>
-        <span class="badge rounded-pill px-2.5 py-1 fw-semibold" style="background: rgba(16,185,129,0.2); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.3); font-size: 0.72rem;">
-          {{ categorie|length if categorie else 0 }} Categorie Ufficiali
-        </span>
+        <span class="hero-eyebrow"><i class="bi bi-box-seam-fill text-info"></i> Catalogo Horeca</span>
+        <span class="small" style="color: rgba(203,213,225,0.78);">• {{ categorie|length if categorie else 0 }} categorie ufficiali</span>
       </div>
-      <h1 class="display-6 fw-bold mb-1">Catalogo Prodotti</h1>
-      <p class="mb-0" style="color: rgba(226, 232, 240, 0.8);">Gestisci le 6 categorie standard, visualizza foto, codici Pregis e listini.</p>
+      <h1 class="h2 fw-bold mb-1">Catalogo Prodotti</h1>
+      <p class="mb-0" style="color: rgba(203, 213, 225, 0.82); font-size: 0.92rem;">Esplora i reparti merceologici, aggiorna foto, codici Pregis e listini.</p>
     </div>
 
-    <div class="d-flex flex-wrap gap-2">
+    <!-- Clean Grouped Action Bar (Primary + Secondary + Dropdown) -->
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <a href="{{ url_for('aggiungi_prodotto') }}" class="btn hero-primary-btn">
+        <i class="bi bi-plus-lg text-primary"></i> Nuovo Prodotto
+      </a>
+
       <button type="button"
               id="btnOpenScannerSafari"
-              class="btn rounded-4 px-3.5 py-2.5 fw-bold d-flex align-items-center gap-2 shadow-sm"
-              style="background: linear-gradient(135deg, #2563eb, #0284c7); color: #ffffff; border: 1px solid rgba(255,255,255,0.2);"
+              class="btn hero-glass-btn"
               data-bs-toggle="modal"
               data-bs-target="#scannerSafariModal">
-        <i class="bi bi-compass-fill text-warning"></i> Importa Pregis
+        <i class="bi bi-compass text-info"></i> Importa Pregis
       </button>
 
-      <a href="{{ url_for('aggiungi_prodotto') }}" class="btn btn-light rounded-4 px-3.5 py-2.5 fw-bold d-flex align-items-center gap-2 shadow-sm">
-        <i class="bi bi-plus-circle-fill text-primary"></i> Nuovo Prodotto
-      </a>
-
-      <button type="button"
-              class="btn rounded-4 px-3 py-2.5 fw-semibold d-flex align-items-center gap-2"
-              style="background: rgba(245, 158, 11, 0.18); color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.35);"
-              data-bs-toggle="modal"
-              data-bs-target="#categoriaModal"
-              data-categoria="__SENZA__">
-        <i class="bi bi-exclamation-triangle-fill"></i> Senza Categoria
-        <span class="badge bg-warning text-dark ms-1 px-2 rounded-pill">{{ (prodotti_senza_categoria|length) if prodotti_senza_categoria else 0 }}</span>
-      </button>
-
-      <a href="{{ url_for('gestisci_categorie') }}" class="btn rounded-4 px-3 py-2.5 fw-semibold d-flex align-items-center gap-2"
-         style="background: rgba(255,255,255,0.12); color: #ffffff; border: 1px solid rgba(255,255,255,0.2);">
-        <i class="bi bi-folder-fill"></i> Categorie
-      </a>
-
-      <button type="button"
-              class="btn rounded-4 px-3 py-2.5 fw-semibold d-flex align-items-center gap-2"
-              style="background: rgba(239, 68, 68, 0.18); color: #fecaca; border: 1px solid rgba(239, 68, 68, 0.35);"
-              data-bs-toggle="modal"
-              data-bs-target="#gestioneProdottiModal">
-        <i class="bi bi-sliders"></i> Gestione Massiva
-      </button>
+      <div class="dropdown">
+        <button class="btn hero-glass-btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+          <i class="bi bi-sliders"></i> Gestione
+          {% if prodotti_senza_categoria and prodotti_senza_categoria|length > 0 %}
+            <span class="badge bg-warning text-dark rounded-pill px-1.5">{{ prodotti_senza_categoria|length }}</span>
+          {% endif %}
+        </button>
+        <ul class="dropdown-menu dropdown-menu-end">
+          <li>
+            <button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#categoriaModal" data-categoria="__SENZA__">
+              <i class="bi bi-exclamation-triangle text-warning"></i> Senza Categoria
+              <span class="badge bg-warning-subtle text-warning ms-auto">{{ (prodotti_senza_categoria|length) if prodotti_senza_categoria else 0 }}</span>
+            </button>
+          </li>
+          <li>
+            <a class="dropdown-item" href="{{ url_for('gestisci_categorie') }}">
+              <i class="bi bi-folder text-primary"></i> Gestisci Categorie
+            </a>
+          </li>
+          <li><hr class="dropdown-divider"></li>
+          <li>
+            <button type="button" class="dropdown-item text-danger" data-bs-toggle="modal" data-bs-target="#gestioneProdottiModal">
+              <i class="bi bi-trash3"></i> Gestione Massiva
+            </button>
+          </li>
+        </ul>
+      </div>
     </div>
   </div>
 
@@ -262,16 +263,16 @@
         </div>
       </div>
 
-      <div class="col-12 col-lg-5">
-        <div class="d-flex flex-wrap gap-2 justify-content-lg-end">
-          <button type="button" class="btn btn-outline-primary rounded-pill fw-semibold px-3.5" id="btnMostraTutte">
-            <i class="bi bi-grid-3x3-gap-fill me-1"></i> Tutte
+      <div class="col-12 col-lg-5 d-flex justify-content-lg-end">
+        <div class="pro-segmented">
+          <button type="button" class="btn active" id="btnMostraTutte">
+            <i class="bi bi-grid me-1"></i> Tutte
           </button>
-          <button type="button" class="btn btn-outline-success rounded-pill fw-semibold px-3.5" id="btnSoloPiene" title="Categorie con prodotti">
-            <i class="bi bi-check-circle-fill me-1"></i> Con Prodotti
+          <button type="button" class="btn" id="btnSoloPiene" title="Categorie con prodotti">
+            <i class="bi bi-check-circle me-1"></i> Con Prodotti
           </button>
-          <button type="button" class="btn btn-outline-secondary rounded-pill fw-semibold px-3.5" id="btnSoloVuote" title="Categorie senza prodotti">
-            <i class="bi bi-dash-circle-dotted me-1"></i> Vuote
+          <button type="button" class="btn" id="btnSoloVuote" title="Categorie senza prodotti">
+            <i class="bi bi-dash-circle me-1"></i> Vuote
           </button>
         </div>
       </div>
@@ -1098,9 +1099,13 @@ document.addEventListener('DOMContentLoaded', () => {
     searchGlobale.focus();
   });
 
-  btnMostraTutte.addEventListener('click', () => filterByCount("tutte"));
-  btnSoloPiene.addEventListener('click', () => filterByCount("piene"));
-  btnSoloVuote.addEventListener('click', () => filterByCount("vuote"));
+  function setSegActive(activeBtn) {
+    [btnMostraTutte, btnSoloPiene, btnSoloVuote].forEach(b => b && b.classList.remove('active'));
+    if (activeBtn) activeBtn.classList.add('active');
+  }
+  btnMostraTutte.addEventListener('click', () => { setSegActive(btnMostraTutte); filterByCount("tutte"); });
+  btnSoloPiene.addEventListener('click', () => { setSegActive(btnSoloPiene); filterByCount("piene"); });
+  btnSoloVuote.addEventListener('click', () => { setSegActive(btnSoloVuote); filterByCount("vuote"); });
 
   // Gestione Massiva Prodotti Functions
   function renderTabellaGestione() {

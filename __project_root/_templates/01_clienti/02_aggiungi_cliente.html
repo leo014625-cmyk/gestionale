@@ -7,222 +7,212 @@
 
   <div class="executive-hero d-flex flex-wrap align-items-center justify-content-between gap-3">
     <div>
-      <span class="badge rounded-pill px-3 py-1 fw-semibold mb-2 d-inline-block" style="background: rgba(255,255,255,0.14); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.2); font-size: 0.72rem;">
-        <i class="bi bi-person-plus-fill text-info me-1"></i>NUOVO CLIENTE CRM
+      <span class="hero-eyebrow mb-2">
+        <i class="bi bi-person-plus-fill text-info"></i> Nuovo Cliente CRM
       </span>
-      <h1 class="display-6 fw-bold mb-1">Aggiungi Cliente</h1>
-      <p class="mb-0" style="color: rgba(226,232,240,0.82);">Registra anagrafica, zona, recapito WhatsApp, giorni di scarico e giri visita.</p>
+      <h1 class="h2 fw-bold mb-1">Aggiungi Cliente</h1>
+      <p class="mb-0" style="color: rgba(203,213,225,0.82); font-size: 0.92rem;">Registra anagrafica, zona, recapito WhatsApp, scarichi settimanali e prodotti lavorati.</p>
     </div>
 
     <div class="d-flex flex-wrap gap-2">
-      <a href="{{ url_for('clienti') }}" class="btn btn-light rounded-4 px-3 py-2 fw-bold d-flex align-items-center gap-2 shadow-sm">
-        <i class="bi bi-arrow-left text-primary"></i> Lista Clienti
-      </a>
-      <a href="{{ url_for('index') }}" class="btn rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2"
-         style="background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.2);">
-        <i class="bi bi-house-door"></i> Home
+      <a href="{{ url_for('clienti') }}" class="btn hero-glass-btn">
+        <i class="bi bi-arrow-left"></i> Lista Clienti
       </a>
     </div>
   </div>
 
   <form method="POST" novalidate>
+    <div class="row g-4 align-items-start">
+      <!-- COLONNA SINISTRA: ANAGRAFICA & PIANIFICAZIONE -->
+      <div class="col-12 col-xl-7">
+        <!-- DATI BASE -->
+        <div class="card mb-4">
+          <div class="card-header px-4">
+            <h5 class="mb-0 fw-bold fs-6"><i class="bi bi-person-vcard me-2 text-primary"></i>Dati Anagrafici</h5>
+            <div class="text-muted small">Inserisci nome, zona commerciale e recapito WhatsApp.</div>
+          </div>
+          <div class="card-body px-4 pb-4">
+            <div class="row g-3">
+              <!-- Nome cliente -->
+              <div class="col-12">
+                <label for="nome" class="form-label">Nome cliente</label>
+                <input type="text" class="form-control" id="nome" name="nome" required autofocus
+                       placeholder="Es. Bar Centrale">
+              </div>
 
-    <!-- DATI BASE -->
-    <div class="card shadow-sm rounded-4 mb-4">
-      <div class="card-header border-bottom pt-3 px-4">
-        <h5 class="mb-0"><i class="bi bi-person-plus me-2"></i>Dati Cliente</h5>
-        <div class="text-muted small">Inserisci nome e zona. Se serve, crea una nuova zona.</div>
-      </div>
-      <div class="card-body px-4 pb-4">
+              <!-- Zona -->
+              <div class="col-12 col-md-6">
+                <label for="zona" class="form-label">Zona</label>
+                <select class="form-select" id="zona" name="zona" required>
+                  {% for z in zone %}
+                    <option value="{{ z.nome }}">{{ z.nome }}</option>
+                  {% endfor %}
+                  <option disabled>──────────</option>
+                  <option value="nuova_zona">+ Aggiungi nuova zona</option>
+                </select>
+                <div class="form-text">Seleziona una zona esistente o creane una nuova.</div>
+              </div>
 
-        <!-- Nome cliente -->
-        <div class="mb-3">
-          <label for="nome" class="form-label">Nome cliente</label>
-          <input type="text" class="form-control rounded-4" id="nome" name="nome" required autofocus
-                 placeholder="Es. Bar Centrale">
+              <!-- Telefono WhatsApp -->
+              <div class="col-12 col-md-6">
+                <label for="telefono" class="form-label">Telefono WhatsApp</label>
+                <input type="text" class="form-control" id="telefono" name="telefono"
+                       placeholder="Es. 393331234567 (senza +)">
+                <div class="form-text">Solo numeri (8–15 cifre), formato consigliato 39...</div>
+              </div>
+
+              <!-- Nuova zona -->
+              <div class="col-12 d-none" id="nuova-zona-wrapper">
+                <label for="nuova_zona" class="form-label">Nuova Zona</label>
+                <input type="text" class="form-control" id="nuova_zona" name="nuova_zona"
+                       placeholder="Inserisci il nome della nuova zona">
+              </div>
+            </div>
+          </div>
         </div>
 
-        <!-- Zona -->
-        <div class="mb-3">
-          <label for="zona" class="form-label">Zona</label>
-          <select class="form-select rounded-4" id="zona" name="zona" required>
-            {% for z in zone %}
-              <option value="{{ z.nome }}">{{ z.nome }}</option>
-            {% endfor %}
-            <option disabled>──────────</option>
-            <option value="nuova_zona">+ Aggiungi nuova zona</option>
-          </select>
-          <div class="form-text">Seleziona una zona esistente o aggiungine una nuova.</div>
-        </div>
+        <!-- PIANIFICAZIONE CONSEGNE E VISITE -->
+        <div class="card mb-4">
+          <div class="card-header px-4">
+            <h5 class="mb-0 fw-bold fs-6"><i class="bi bi-calendar-event me-2 text-primary"></i>Pianificazione Consegne e Visite</h5>
+            <div class="text-muted small">Configura i giorni di scarico merci e la visita ricorrente in agenda.</div>
+          </div>
+          <div class="card-body px-4 pb-4">
+            <div class="mb-4">
+              <label class="form-label fw-bold mb-1">Giorni di Consegna (Scarico Settimanale)</label>
+              <div class="form-text mb-3">Seleziona i giorni in cui il cliente riceve abitualmente le consegne.</div>
 
-        <!-- Nuova zona -->
-        <div class="mb-3 d-none" id="nuova-zona-wrapper">
-          <label for="nuova_zona" class="form-label">Nuova Zona</label>
-          <input type="text" class="form-control rounded-4" id="nuova_zona" name="nuova_zona"
-                 placeholder="Inserisci nuova zona">
-        </div>
+              <div class="d-flex flex-wrap gap-2">
+                {% set giorni_settimana = [
+                  ('1', 'Lunedì'),
+                  ('2', 'Martedì'),
+                  ('3', 'Mercoledì'),
+                  ('4', 'Giovedì'),
+                  ('5', 'Venerdì'),
+                  ('6', 'Sabato'),
+                  ('0', 'Domenica')
+                ] %}
+                {% for val, nome_g in giorni_settimana %}
+                  <div class="form-check-button">
+                    <input type="checkbox" class="btn-check" id="chk-consegna-{{ val }}" name="consegna_giorni[]" value="{{ val }}" autocomplete="off">
+                    <label class="btn btn-outline-primary btn-sm rounded-pill px-3 py-1.5 fw-semibold" for="chk-consegna-{{ val }}">
+                      {{ nome_g }}
+                    </label>
+                  </div>
+                {% endfor %}
+              </div>
+            </div>
 
-        <!-- Telefono WhatsApp -->
-        <div class="mb-3">
-          <label for="telefono" class="form-label">Telefono WhatsApp</label>
-          <input type="text" class="form-control rounded-4" id="telefono" name="telefono"
-                 placeholder="Es. 393331234567 (senza +)">
-          <div class="form-text">Solo numeri (min 8, max 15). Consigliato formato: 39... senza "+" e senza spazi.</div>
-        </div>
+            <div class="pt-3 border-top">
+              <label class="form-label fw-bold mb-1">Visita Ricorrente in Calendario</label>
+              <div class="form-text mb-3">Imposta il giorno standard per inserirlo automaticamente nei tuoi giri.</div>
 
-      </div>
-    </div>
-
-    <!-- PIANIFICAZIONE CONSEGNE E VISITE -->
-    <div class="card shadow-sm rounded-4 mb-4">
-      <div class="card-header border-bottom pt-3 px-4">
-        <h5 class="mb-0"><i class="bi bi-calendar-event me-2 text-primary"></i>Pianificazione Consegne e Visite</h5>
-        <div class="text-muted small">Configura i giorni di scarico merci e la programmazione delle visite ricorrenti.</div>
-      </div>
-      <div class="card-body px-4 pb-4">
-        <div class="row g-4">
-          
-          <!-- Giorni di Consegna (Scarico) -->
-          <div class="col-12 col-lg-6">
-            <label class="form-label fw-bold mb-2">Giorni di Consegna (Scarico Settimanale)</label>
-            <div class="form-text mb-3">Seleziona i giorni in cui il cliente riceve solitamente le consegne.</div>
-            
-            <div class="d-flex flex-wrap gap-2">
-              {% set giorni_settimana = [
-                ('1', 'Lunedì'),
-                ('2', 'Martedì'),
-                ('3', 'Mercoledì'),
-                ('4', 'Giovedì'),
-                ('5', 'Venerdì'),
-                ('6', 'Sabato'),
-                ('0', 'Domenica')
-              ] %}
-              {% for val, nome_g in giorni_settimana %}
-                <div class="form-check-button">
-                  <input type="checkbox" class="btn-check" id="chk-consegna-{{ val }}" name="consegna_giorni[]" value="{{ val }}" autocomplete="off">
-                  <label class="btn btn-outline-primary rounded-pill px-3 fw-semibold" for="chk-consegna-{{ val }}">
-                    {{ nome_g }}
-                  </label>
+              <div class="row g-2">
+                <div class="col-md-4">
+                  <label class="form-label small">Giorno</label>
+                  <select class="form-select" name="giorno_visita_standard">
+                    <option value="">Nessuno</option>
+                    <option value="1">Lunedì</option>
+                    <option value="2">Martedì</option>
+                    <option value="3">Mercoledì</option>
+                    <option value="4">Giovedì</option>
+                    <option value="5">Venerdì</option>
+                    <option value="6">Sabato</option>
+                    <option value="0">Domenica</option>
+                  </select>
                 </div>
-              {% endfor %}
-            </div>
-          </div>
 
-          <!-- Visite Ricorrenti -->
-          <div class="col-12 col-lg-6">
-            <label class="form-label fw-bold mb-2">Pianificazione Visita Ricorrente</label>
-            <div class="form-text mb-3">Imposta il giorno standard della visita per inserirlo automaticamente nel calendario.</div>
-            
-            <div class="row g-2">
-              <!-- Giorno Visita -->
-              <div class="col-md-6">
-                <label class="form-label small">Giorno della Visita</label>
-                <select class="form-select rounded-4" name="giorno_visita_standard">
-                  <option value="">Nessuno (Disattiva)</option>
-                  <option value="1">Lunedì</option>
-                  <option value="2">Martedì</option>
-                  <option value="3">Mercoledì</option>
-                  <option value="4">Giovedì</option>
-                  <option value="5">Venerdì</option>
-                  <option value="6">Sabato</option>
-                  <option value="0">Domenica</option>
-                </select>
-              </div>
+                <div class="col-md-4">
+                  <label class="form-label small">Frequenza</label>
+                  <select class="form-select" name="frequenza_visita">
+                    <option value="settimanale" selected>Settimanale</option>
+                    <option value="bisettimanale">Bisettimanale</option>
+                  </select>
+                </div>
 
-              <!-- Frequenza Visita -->
-              <div class="col-md-6">
-                <label class="form-label small">Frequenza</label>
-                <select class="form-select rounded-4" name="frequenza_visita">
-                  <option value="settimanale" selected>Ogni settimana (Settimanale)</option>
-                  <option value="bisettimanale">Ogni 2 settimane (Bisettimanale)</option>
-                </select>
-              </div>
-
-              <!-- Ora Visita (Standard) -->
-              <div class="col-md-12 mt-2">
-                <label class="form-label small">Ora standard della Visita (Opzionale)</label>
-                <input type="time" class="form-control rounded-4" name="ora_visita_standard" value="">
+                <div class="col-md-4">
+                  <label class="form-label small">Ora (Opz.)</label>
+                  <input type="time" class="form-control" name="ora_visita_standard" value="">
+                </div>
               </div>
             </div>
           </div>
+        </div>
+      </div>
 
+      <!-- COLONNA DESTRA: FATTURATO, PRODOTTI & SALVATAGGIO -->
+      <div class="col-12 col-xl-5">
+        <!-- FATTURATO -->
+        <div class="card mb-4">
+          <div class="card-header px-4">
+            <h5 class="mb-0 fw-bold fs-6"><i class="bi bi-graph-up me-2 text-primary"></i>Fatturato Iniziale</h5>
+            <div class="text-muted small">Opzionale: registra subito un mese/anno di partenza.</div>
+          </div>
+
+          <div class="card-body px-4 pb-4">
+            {% set mesi = {
+              1: 'Gennaio', 2: 'Febbraio', 3: 'Marzo', 4: 'Aprile',
+              5: 'Maggio', 6: 'Giugno', 7: 'Luglio', 8: 'Agosto',
+              9: 'Settembre', 10: 'Ottobre', 11: 'Novembre', 12: 'Dicembre'
+            } %}
+
+            <div class="row g-2 mb-3">
+              <div class="col-7">
+                <label for="mese" class="form-label small">Mese</label>
+                <select id="mese" name="mese" class="form-select">
+                  {% for k, v in mesi.items() %}
+                    <option value="{{ k }}">{{ v }}</option>
+                  {% endfor %}
+                </select>
+              </div>
+              <div class="col-5">
+                <label for="anno" class="form-label small">Anno</label>
+                <input type="number" id="anno" name="anno" class="form-control"
+                       value="{{ current_year }}" min="2000" max="2100">
+              </div>
+              <div class="col-12">
+                <label for="fatturato_mensile" class="form-label small">Importo (€)</label>
+                <input type="number" step="0.01" min="0" class="form-control"
+                       id="fatturato_mensile" name="fatturato_mensile"
+                       placeholder="Es. 1250.00 (opzionale)">
+              </div>
+            </div>
+            <div class="small text-muted">Se lasciato vuoto, il cliente verrà creato senza fatturato iniziale.</div>
+          </div>
+        </div>
+
+        <!-- LISTINO PRODOTTI -->
+        <div class="card mb-4">
+          <div class="card-header px-4">
+            <h5 class="mb-0 fw-bold fs-6"><i class="bi bi-box-seam me-2 text-primary"></i>Associazione Prodotti</h5>
+            <div class="text-muted small">Seleziona le referenze lavorate dal cliente tramite la finestra dedicata.</div>
+          </div>
+          <div class="card-body px-4 pb-4">
+            <div class="d-flex align-items-center justify-content-between gap-3 p-3 rounded-3 mb-3" style="background: var(--surface-subtle); border: 1px solid var(--border-color);">
+              <div>
+                <div class="small text-muted fw-semibold">Prodotti associati</div>
+                <div class="fs-4 fw-bold text-primary font-monospace" id="riepilogo-prodotti-count">0</div>
+              </div>
+              <button type="button" class="btn btn-outline-primary rounded-3 fw-semibold" data-bs-toggle="modal" data-bs-target="#addProductsModal">
+                <i class="bi bi-sliders me-1"></i> Seleziona Prodotti
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- BOTTONI AZIONE -->
+        <div class="card">
+          <div class="card-body px-4 py-3 d-flex flex-wrap gap-2">
+            <button type="submit" class="btn btn-primary rounded-3 fw-semibold px-4 py-2 flex-grow-1">
+              <i class="bi bi-check2-circle me-1"></i> Salva Cliente
+            </button>
+            <a href="{{ url_for('clienti') }}" class="btn btn-outline-secondary rounded-3 px-4 py-2">
+              Annulla
+            </a>
+          </div>
         </div>
       </div>
     </div>
-
-    <!-- FATTURATO -->
-    <div class="card shadow-sm rounded-4 mb-4">
-      <div class="card-header border-bottom pt-3 px-4">
-        <h5 class="mb-0"><i class="bi bi-graph-up me-2"></i>Fatturato Mensile</h5>
-        <div class="text-muted small">Opzionale: puoi inserire un mese/anno iniziale.</div>
-      </div>
-
-      <div class="card-body px-4 pb-4">
-        {% set mesi = {
-          1: 'Gennaio', 2: 'Febbraio', 3: 'Marzo', 4: 'Aprile',
-          5: 'Maggio', 6: 'Giugno', 7: 'Luglio', 8: 'Agosto',
-          9: 'Settembre', 10: 'Ottobre', 11: 'Novembre', 12: 'Dicembre'
-        } %}
-
-        <div class="row g-3 align-items-end mb-3">
-          <div class="col-12 col-md-3">
-            <label for="mese" class="form-label">Mese</label>
-            <select id="mese" name="mese" class="form-select rounded-4">
-              {% for k, v in mesi.items() %}
-                <option value="{{ k }}">{{ v }}</option>
-              {% endfor %}
-            </select>
-          </div>
-
-          <div class="col-12 col-md-3">
-            <label for="anno" class="form-label">Anno</label>
-            <input type="number" id="anno" name="anno" class="form-control rounded-4"
-                   value="{{ current_year }}" min="2000" max="2100">
-          </div>
-
-          <div class="col-12 col-md-6">
-            <label for="fatturato_mensile" class="form-label">Importo (€)</label>
-            <input type="number" step="0.01" min="0" class="form-control rounded-4"
-                   id="fatturato_mensile" name="fatturato_mensile"
-                   placeholder="Inserisci fatturato mensile (opzionale)">
-          </div>
-        </div>
-
-        <div class="small text-muted">
-          Se lo lasci vuoto, il cliente verrà creato senza fatturato.
-        </div>
-      </div>
-    </div>
-
-    <!-- LISTINO PRODOTTI (TOOL CON MODAL POPUP) -->
-    <div class="card shadow-sm rounded-4 mb-4">
-      <div class="card-header border-bottom pt-3 px-4">
-        <h5 class="mb-0"><i class="bi bi-box-seam me-2"></i>Associazione Prodotti</h5>
-        <div class="text-muted small">Associa i prodotti che questo cliente lavorerà. Il caricamento iniziale è nascosto per una visualizzazione ottimale della pagina.</div>
-      </div>
-      <div class="card-body px-4 pb-4">
-        <div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
-          <div>
-            <span class="fs-4 fw-bold text-primary" id="riepilogo-prodotti-count">0</span>
-            <span class="text-muted ms-1">prodotti associati al cliente</span>
-          </div>
-          <button type="button" class="btn btn-primary rounded-4 fw-semibold" data-bs-toggle="modal" data-bs-target="#addProductsModal">
-            <i class="bi bi-gear-fill me-1"></i> Apri Strumento Selezione Prodotti
-          </button>
-        </div>
-      </div>
-    </div>
-
-    <!-- BOTTONI AZIONE -->
-    <div class="d-flex flex-wrap gap-2">
-      <button type="submit" class="btn btn-primary rounded-4 fw-semibold px-4 py-2">
-        <i class="bi bi-save me-1"></i> Salva Cliente
-      </button>
-      <a href="{{ url_for('clienti') }}" class="btn btn-secondary rounded-4 px-4 py-2 ms-2">
-        Annulla
-      </a>
-    </div>
-
   </form>
 </div>
 

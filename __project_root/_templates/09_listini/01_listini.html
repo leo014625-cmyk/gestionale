@@ -50,25 +50,24 @@
   <div class="executive-hero d-flex flex-wrap justify-content-between align-items-center gap-3">
     <div>
       <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
-        <span class="badge rounded-pill px-3 py-1 fw-semibold" style="background: rgba(56,189,248,0.22); color: #bae6fd; border: 1px solid rgba(56,189,248,0.4); font-size: 0.72rem;">
-          <i class="bi bi-file-earmark-spreadsheet-fill me-1"></i>HUB LISTINI &amp; OPPORTUNITÀ PREZZO
+        <span class="hero-eyebrow">
+          <i class="bi bi-file-earmark-spreadsheet-fill text-info"></i> Hub Listini &amp; Prezzi
         </span>
-        <span class="badge rounded-pill px-3 py-1 fw-semibold" style="background: rgba(255,255,255,0.14); color: #fff; font-size: 0.72rem;">
-          {{ scadenze_count or 0 }} scadenze in memoria · {{ volantini_pesce|length }} volantini pesce
+        <span class="small" style="color: rgba(203,213,225,0.78);">
+          • {{ scadenze_count or 0 }} scadenze in memoria · {{ volantini_pesce|length }} volantini pesce
         </span>
       </div>
-      <h1 class="display-6 mb-1 fw-bold"><i class="bi bi-tags-fill text-info me-2"></i>Listini, Offerte &amp; Variazioni Prezzi</h1>
-      <p class="mb-0" style="color: rgba(226,232,240,0.85);">
-        Gestisci in un solo posto <strong>Offerta Pesce Locale</strong>, <strong>Lista Scadenze 4×4</strong>, <strong>Volantino Pesce</strong> e il nuovo analizzatore PDF <strong>Variazione Prezzi</strong>.
+      <h1 class="h2 mb-1 fw-bold">Listini, Offerte &amp; Variazioni Prezzi</h1>
+      <p class="mb-0" style="color: rgba(203,213,225,0.82); font-size: 0.92rem;">
+        Gestisci in un solo posto <strong>Offerta Pesce Locale</strong>, <strong>Lista Scadenze 4×4</strong>, <strong>Volantino Pesce</strong> e l'analizzatore PDF <strong>Variazione Prezzi</strong>.
       </p>
     </div>
     <div class="d-flex flex-wrap gap-2">
-      <a href="{{ url_for('lista_volantini_beta') }}" class="btn btn-light rounded-4 px-3 py-2 fw-bold d-flex align-items-center gap-2 shadow-sm">
+      <a href="{{ url_for('lista_volantini_beta') }}" class="btn hero-primary-btn">
         <i class="bi bi-palette-fill text-primary"></i> Editor Volantini
       </a>
-      <a href="{{ url_for('ordini_settimanali') }}" class="btn rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2"
-         style="background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.2);">
-        <i class="bi bi-truck"></i> Ordini Settimanali
+      <a href="{{ url_for('ordini_settimanali') }}" class="btn hero-glass-btn">
+        <i class="bi bi-truck text-info"></i> Ordini Settimanali
       </a>
     </div>
   </div>

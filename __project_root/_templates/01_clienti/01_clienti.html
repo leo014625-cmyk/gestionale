@@ -5,41 +5,18 @@
 {% block styles %}
 {{ super() }}
 <style>
-  /* Executive Commercial Cockpit Styling */
-  .crm-header-card {
-    background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 48%, #312e81 100%);
-    color: #ffffff;
-    border-radius: var(--radius-lg);
-    padding: 2.15rem 2.25rem;
-    margin-bottom: 1.85rem;
-    box-shadow: 0 18px 42px -12px rgba(30, 27, 75, 0.45);
-    position: relative;
-    overflow: hidden;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-  }
-  .crm-header-card::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: radial-gradient(620px circle at 92% 10%, rgba(56, 189, 248, 0.24), transparent 55%),
-                radial-gradient(480px circle at 10% 100%, rgba(167, 139, 250, 0.18), transparent 60%);
-    pointer-events: none;
-  }
-  .crm-header-card > * { position: relative; z-index: 1; }
-  .crm-header-card h1 { color: #ffffff !important; }
-
   /* KPI Metrics Cards */
   .kpi-card {
     background-color: var(--card-bg);
     border: 1px solid var(--border-color);
     border-radius: var(--radius);
-    padding: 1.25rem 1.4rem;
+    padding: 1.15rem 1.25rem;
     display: flex;
     align-items: center;
     justify-content: space-between;
     box-shadow: var(--shadow-sm);
     flex: 1 1 200px;
-    transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
     position: relative;
     overflow: hidden;
   }
@@ -48,35 +25,37 @@
     position: absolute;
     top: 0;
     left: 0;
-    width: 4px;
-    height: 100%;
+    right: 0;
+    height: 2.5px;
     background: transparent;
-    transition: background 0.25s;
+    transition: background 0.22s;
   }
   .kpi-card:hover {
-    transform: translateY(-3px);
+    transform: translateY(-2px);
     box-shadow: var(--shadow-md);
+    border-color: var(--primary-border);
   }
   .kpi-card-primary::before { background: var(--primary); }
   .kpi-card-success::before { background: var(--success); }
   .kpi-card-warning::before { background: var(--warning); }
   .kpi-card-danger::before { background: var(--danger); }
   .kpi-card-info::before { background: var(--accent); }
-  .kpi-card-purple::before { background: #8b5cf6; }
+  .kpi-card-purple::before { background: #7c3aed; }
 
   .kpi-card-details h6 {
-    font-size: 0.74rem;
+    font-size: 0.71rem;
     font-weight: 700;
     color: var(--text-muted);
     text-transform: uppercase;
-    letter-spacing: 0.08em;
-    margin-bottom: 0.35rem;
+    letter-spacing: 0.07em;
+    margin-bottom: 0.3rem;
   }
   .kpi-card-details .kpi-num {
-    font-family: 'Outfit', sans-serif;
-    font-size: 1.65rem;
+    font-family: 'Plus Jakarta Sans', 'Outfit', sans-serif;
+    font-size: 1.45rem;
     font-weight: 800;
     line-height: 1.1;
+    letter-spacing: -0.02em;
   }
 
   /* Intelligence Strip & Tier Badges */
@@ -84,21 +63,21 @@
     background: var(--card-bg);
     border: 1px solid var(--border-color);
     border-radius: var(--radius);
-    padding: 1.25rem 1.5rem;
+    padding: 0.95rem 1.25rem;
     box-shadow: var(--shadow-sm);
-    margin-bottom: 2rem;
+    margin-bottom: 1rem;
   }
 
   .tier-selector-pill {
-    padding: 0.4rem 0.85rem;
-    border-radius: 30px;
+    padding: 0.38rem 0.78rem;
+    border-radius: 999px;
     font-size: 0.78rem;
-    font-weight: 700;
+    font-weight: 600;
     cursor: pointer;
     border: 1px solid var(--border-color);
-    background: var(--bg-color);
+    background: var(--surface-subtle);
     color: var(--text-color);
-    transition: all 0.2s;
+    transition: all 0.18s ease;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -108,7 +87,20 @@
     background: var(--primary-light);
     border-color: var(--primary);
     color: var(--primary);
-    transform: translateY(-1px);
+  }
+  .tier-count-chip {
+    font-size: 0.69rem;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--card-bg);
+    border: 1px solid var(--border-color);
+    color: var(--text-muted);
+  }
+  .tier-selector-pill.active .tier-count-chip {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #ffffff;
   }
 
   /* Filters Card */
@@ -116,30 +108,31 @@
     background: var(--card-bg);
     border: 1px solid var(--border-color);
     border-radius: var(--radius);
-    padding: 1.35rem 1.5rem;
+    padding: 1.15rem 1.35rem;
     box-shadow: var(--shadow-sm);
-    margin-bottom: 2rem;
+    margin-bottom: 1.5rem;
   }
   .filters-card .form-label {
-    font-size: 0.76rem;
+    font-size: 0.72rem;
     font-weight: 700;
     color: var(--text-muted);
-    margin-bottom: 0.35rem;
+    margin-bottom: 0.3rem;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.05em;
   }
   .filters-card .form-control, .filters-card .form-select {
-    background-color: var(--bg-color);
+    background-color: var(--surface-subtle);
     color: var(--text-color);
     border: 1px solid var(--border-color);
-    border-radius: 12px;
-    padding: 0.6rem 0.95rem;
-    font-size: 0.88rem;
-    transition: all 0.2s ease;
+    border-radius: 10px;
+    padding: 0.54rem 0.88rem;
+    font-size: 0.86rem;
+    transition: all 0.18s ease;
   }
   .filters-card .form-control:focus, .filters-card .form-select:focus {
+    background-color: var(--card-bg);
     border-color: var(--primary);
-    box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12);
+    box-shadow: 0 0 0 3px var(--primary-light);
   }
 
   /* Table Cards */
@@ -149,61 +142,61 @@
     border-radius: var(--radius);
     box-shadow: var(--shadow-sm);
     overflow: hidden;
-    margin-bottom: 2rem;
+    margin-bottom: 1.75rem;
   }
   .custom-table th {
-    background-color: var(--bg-color);
+    background-color: var(--surface-subtle);
     color: var(--text-muted);
-    font-family: 'Outfit', sans-serif;
+    font-family: 'Plus Jakarta Sans', sans-serif;
     font-weight: 700;
-    font-size: 0.76rem;
+    font-size: 0.72rem;
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    border-bottom: 2px solid var(--border-color);
-    padding: 1.1rem 0.9rem;
+    border-bottom: 1px solid var(--border-color);
+    padding: 0.92rem 0.85rem;
     white-space: nowrap;
   }
   .custom-table td {
-    padding: 1.05rem 0.9rem;
-    border-bottom: 1px solid var(--border-color);
+    padding: 0.9rem 0.85rem;
+    border-bottom: 1px solid var(--border-subtle);
     color: var(--text-color);
-    font-size: 0.9rem;
+    font-size: 0.88rem;
     vertical-align: middle;
   }
   .custom-table tbody tr {
-    transition: background-color 0.15s ease;
+    transition: background-color 0.14s ease;
   }
   .custom-table tbody tr:hover td {
-    background-color: rgba(99, 102, 241, 0.035);
+    background-color: var(--primary-light);
   }
 
   /* Status Pills */
   .status-pill {
-    font-size: 0.73rem;
+    font-size: 0.71rem;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    padding: 0.35rem 0.75rem;
-    border-radius: 30px;
+    padding: 0.3rem 0.68rem;
+    border-radius: 999px;
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
     white-space: nowrap;
   }
   .status-attivo {
-    background-color: rgba(16, 185, 129, 0.1);
-    color: #10b981;
-    border: 1px solid rgba(16, 185, 129, 0.25);
+    background-color: var(--success-light);
+    color: var(--success);
+    border: 1px solid rgba(5, 150, 105, 0.22);
   }
   .status-bloccato {
-    background-color: rgba(239, 68, 68, 0.1);
-    color: #ef4444;
-    border: 1px solid rgba(239, 68, 68, 0.25);
+    background-color: var(--danger-light);
+    color: var(--danger);
+    border: 1px solid rgba(220, 38, 38, 0.22);
   }
   .status-inattivo {
     background-color: rgba(100, 116, 139, 0.1);
     color: #64748b;
-    border: 1px solid rgba(100, 116, 139, 0.25);
+    border: 1px solid rgba(100, 116, 139, 0.22);
   }
 
   /* Penetration Progress Bar */
@@ -219,30 +212,31 @@
   .penetration-bar-fill {
     height: 100%;
     border-radius: 10px;
-    background: linear-gradient(90deg, #4f46e5 0%, #06b6d4 100%);
+    background: linear-gradient(90deg, #1d4ed8 0%, #0ea5e9 100%);
     transition: width 0.4s ease;
   }
 
   /* View Mode Switcher */
   .view-switcher-btn {
-    border: 1px solid var(--border-color);
-    background: var(--bg-color);
-    color: var(--text-color);
-    padding: 0.45rem 0.85rem;
-    font-size: 0.82rem;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
+    padding: 0.4rem 0.78rem;
+    font-size: 0.8rem;
     font-weight: 600;
-    border-radius: 10px;
+    border-radius: 9px;
     cursor: pointer;
     transition: all 0.15s;
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
   }
+  .view-switcher-btn:hover { color: var(--text-color); }
   .view-switcher-btn.active {
-    background: var(--primary);
-    color: #ffffff;
-    border-color: var(--primary);
-    box-shadow: 0 2px 8px rgba(79, 70, 229, 0.3);
+    background: var(--card-bg);
+    color: var(--primary);
+    border-color: var(--border-color);
+    box-shadow: var(--shadow-xs);
   }
 
   /* Client Cards for Grid View */
@@ -250,17 +244,17 @@
     background: var(--card-bg);
     border: 1px solid var(--border-color);
     border-radius: var(--radius);
-    padding: 1.4rem;
+    padding: 1.3rem;
     box-shadow: var(--shadow-sm);
-    transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.26s ease, border-color 0.24s ease;
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease, border-color 0.22s ease;
     height: 100%;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
   }
   .client-card-item:hover {
-    transform: translateY(-4px);
-    box-shadow: var(--shadow-lg);
+    transform: translateY(-3px);
+    box-shadow: var(--shadow-md);
     border-color: var(--primary-border);
   }
 
@@ -272,35 +266,37 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: 10px;
+    border-radius: 9px;
     transition: all 0.15s;
     border: 1px solid var(--border-color);
-    background: var(--bg-color);
+    background: var(--surface-subtle);
     color: var(--text-color);
     text-decoration: none;
   }
   .action-btn-circle:hover {
     transform: translateY(-1px);
     box-shadow: var(--shadow-xs);
+    border-color: var(--primary-border);
+    color: var(--primary);
   }
 
   .wa-quick-btn {
-    color: #25D366 !important;
-    background: rgba(37, 211, 102, 0.08) !important;
-    border-color: rgba(37, 211, 102, 0.25) !important;
+    color: #16a34a !important;
+    background: rgba(22, 163, 74, 0.08) !important;
+    border-color: rgba(22, 163, 74, 0.22) !important;
   }
   .wa-quick-btn:hover {
-    background: #25D366 !important;
+    background: #16a34a !important;
     color: #ffffff !important;
   }
 
   .zone-section-title {
-    font-family: 'Outfit', sans-serif;
+    font-family: 'Plus Jakarta Sans', 'Outfit', sans-serif;
     font-weight: 800;
-    font-size: 1.25rem;
+    font-size: 1.15rem;
     color: var(--text-color);
-    margin-top: 2rem;
-    margin-bottom: 0.9rem;
+    margin-top: 1.75rem;
+    margin-bottom: 0.85rem;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -312,37 +308,49 @@
 <div class="container-fluid px-0">
 
   <!-- Executive Header Banner -->
-  <div class="crm-header-card d-flex flex-wrap align-items-center justify-content-between gap-4">
+  <div class="executive-hero d-flex flex-wrap align-items-center justify-content-between gap-3">
     <div>
       <div class="d-flex align-items-center gap-2 mb-2">
-        <span class="badge bg-white bg-opacity-20 text-white rounded-pill px-3 py-1 font-monospace" style="font-size: 0.72rem; letter-spacing: 0.05em;">COMMERCIAL INTELLIGENCE</span>
-        <span class="text-white-50 small">• Aggiornato al {{ current_year or "2026" }}</span>
+        <span class="hero-eyebrow"><i class="bi bi-people-fill text-info"></i> Commercial Intelligence</span>
+        <span class="small" style="color: rgba(203,213,225,0.75);">• {{ tutti_clienti|length }} anagrafiche · {{ zone|length }} zone</span>
       </div>
-      <h1 class="display-6 fw-bold mb-1 text-white">Anagrafica & Gestione Clienti</h1>
-      <p class="text-white-50 mb-0">Monitora i volumi commerciali, analizza il potenziale inespresso e pianifica le vendite.</p>
+      <h1 class="h2 fw-bold mb-1">Anagrafica &amp; Gestione Clienti</h1>
+      <p class="mb-0" style="color: rgba(203,213,225,0.82); font-size: 0.92rem;">Monitora volumi, stato in tempo reale, potenziale stimato e coperture di catalogo.</p>
     </div>
 
-    <!-- Main Action Buttons -->
-    <div class="d-flex flex-wrap gap-2">
-      <button type="button" class="btn btn-outline-light rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#modalListaClienti">
-        <i class="bi bi-list-columns-reverse"></i> Directory
+    <!-- Clean Grouped Action Bar (Primary + Secondary + Dropdown) -->
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <button type="button" class="btn hero-primary-btn" data-bs-toggle="modal" data-bs-target="#modalNuovoCliente">
+        <i class="bi bi-person-plus-fill text-primary"></i> Nuovo Cliente
       </button>
 
-      <a href="{{ url_for('comparatore_listino') }}" class="btn btn-outline-warning text-white border-white-50 rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2 shadow-sm">
-        <i class="bi bi-calculator-fill text-warning"></i> Comparatore Offerte
-      </a>
-
-      <button type="button" class="btn btn-warning text-dark rounded-4 px-3.5 py-2 fw-bold d-flex align-items-center gap-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#modalBulkMonthlyFatturato" onclick="apriModalFatturatoMensile()">
-        <i class="bi bi-calendar2-check-fill"></i> Fatturato Mese Rapido
+      <button type="button" class="btn hero-glass-btn" data-bs-toggle="modal" data-bs-target="#modalBulkMonthlyFatturato" onclick="apriModalFatturatoMensile()">
+        <i class="bi bi-calendar2-check text-info"></i> Fatturato Mese
       </button>
 
-      <button type="button" class="btn btn-outline-light rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#modalQuickWeeklyEntry" onclick="impostaDatePredefiniteQuick()">
-        <i class="bi bi-lightning-charge-fill text-warning"></i> Settimanale
-      </button>
-
-      <button type="button" class="btn btn-primary rounded-4 px-3.5 py-2 fw-bold d-flex align-items-center gap-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#modalNuovoCliente">
-        <i class="bi bi-person-plus-fill"></i> Nuovo Cliente
-      </button>
+      <div class="dropdown">
+        <button class="btn hero-glass-btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+          <i class="bi bi-three-dots"></i> Strumenti
+        </button>
+        <ul class="dropdown-menu dropdown-menu-end">
+          <li>
+            <button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#modalListaClienti">
+              <i class="bi bi-list-columns-reverse text-primary"></i> Directory Completa
+            </button>
+          </li>
+          <li>
+            <button type="button" class="dropdown-item" data-bs-toggle="modal" data-bs-target="#modalQuickWeeklyEntry" onclick="impostaDatePredefiniteQuick()">
+              <i class="bi bi-lightning-charge text-warning"></i> Inserimento Settimanale
+            </button>
+          </li>
+          <li><hr class="dropdown-divider"></li>
+          <li>
+            <a class="dropdown-item" href="{{ url_for('comparatore_listino') }}">
+              <i class="bi bi-sliders text-success"></i> Comparatore Offerte
+            </a>
+          </li>
+        </ul>
+      </div>
     </div>
   </div>
 
@@ -361,7 +369,7 @@
           <div class="kpi-num text-primary font-monospace">{{ tot_clienti }}</div>
           <span class="text-muted small" style="font-size: 0.72rem;">{{ zone|length }} zone servite</span>
         </div>
-        <div class="fs-4"><i class="bi bi-people text-primary opacity-50"></i></div>
+        <div class="fs-5"><i class="bi bi-people text-primary opacity-50"></i></div>
       </div>
     </div>
 
@@ -377,7 +385,7 @@
             {{ "%.0f"|format((attivi / tot_clienti * 100) if tot_clienti > 0 else 0) }}% del portfolio
           </span>
         </div>
-        <div class="fs-4"><i class="bi bi-check-circle text-success opacity-50"></i></div>
+        <div class="fs-5"><i class="bi bi-check-circle text-success opacity-50"></i></div>
       </div>
     </div>
 
@@ -386,12 +394,12 @@
       <div class="kpi-card kpi-card-info h-100">
         <div class="kpi-card-details">
           <h6>Fatturato Portfolio</h6>
-          <div class="kpi-num text-info font-monospace" style="font-size: 1.45rem;">
+          <div class="kpi-num text-info font-monospace">
             € {{ "%.2f"|format(tot_fatturato_portfolio or 0) }}
           </div>
           <span class="text-muted small" style="font-size: 0.72rem;">Cumulativo registrato</span>
         </div>
-        <div class="fs-4"><i class="bi bi-currency-euro text-info opacity-50"></i></div>
+        <div class="fs-5"><i class="bi bi-currency-euro text-info opacity-50"></i></div>
       </div>
     </div>
 
@@ -400,26 +408,26 @@
       <div class="kpi-card kpi-card-purple h-100">
         <div class="kpi-card-details">
           <h6>Media / Cliente</h6>
-          <div class="kpi-num font-monospace" style="color: #8b5cf6; font-size: 1.45rem;">
+          <div class="kpi-num font-monospace" style="color: #7c3aed;">
             € {{ "%.2f"|format(media_fatturato_cliente or 0) }}
           </div>
           <span class="text-muted small" style="font-size: 0.72rem;">Scontrino medio</span>
         </div>
-        <div class="fs-4"><i class="bi bi-graph-up text-primary opacity-50"></i></div>
+        <div class="fs-5"><i class="bi bi-graph-up text-primary opacity-50"></i></div>
       </div>
     </div>
 
-    <!-- Potential Estimated Revenue (From Comparative Price Lists) -->
+    <!-- Potential Estimated Revenue -->
     <div class="col-6 col-md-4 col-xl-2">
       <div class="kpi-card kpi-card-warning h-100">
         <div class="kpi-card-details">
           <h6>Potenziale Stimato</h6>
-          <div class="kpi-num text-warning font-monospace" style="font-size: 1.45rem;">
+          <div class="kpi-num text-warning font-monospace">
             € {{ "%.2f"|format(tot_potenziale_stimato or 0) }}
           </div>
           <span class="text-muted small" style="font-size: 0.72rem;">/ mese dai listini</span>
         </div>
-        <div class="fs-4"><i class="bi bi-crosshair text-warning opacity-50"></i></div>
+        <div class="fs-5"><i class="bi bi-crosshair text-warning opacity-50"></i></div>
       </div>
     </div>
 
@@ -431,40 +439,46 @@
           <div class="kpi-num text-danger font-monospace">{{ clienti_a_rischio|length }}</div>
           <span class="text-danger small" style="font-size: 0.72rem;">Bloccati o in calo</span>
         </div>
-        <div class="fs-4"><i class="bi bi-exclamation-octagon text-danger opacity-50"></i></div>
+        <div class="fs-5"><i class="bi bi-exclamation-octagon text-danger opacity-50"></i></div>
       </div>
     </div>
   </div>
 
-  <!-- Intelligence Strip: Tiers & Quick Insights -->
+  <!-- Intelligence Strip: Tiers & View Switcher -->
   <div class="intelligence-card">
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
       <div class="d-flex align-items-center gap-2 flex-wrap">
-        <span class="small fw-bold text-muted text-uppercase me-2"><i class="bi bi-funnel me-1"></i>Filtra per Tier:</span>
+        <span class="small fw-bold text-muted text-uppercase me-1" style="font-size: 0.72rem; letter-spacing: 0.06em;">
+          <i class="bi bi-funnel me-1"></i>Segmento:
+        </span>
         <button type="button" class="tier-selector-pill active" onclick="filtraPerTier('tutti', this)">
-          <span>Tutti ({{ tot_clienti }})</span>
+          <span>Tutti</span>
+          <span class="tier-count-chip">{{ tot_clienti }}</span>
         </button>
         <button type="button" class="tier-selector-pill" onclick="filtraPerTier('diamond', this)">
-          <span class="badge-tier badge-tier-diamond" style="padding: 2px 6px;">💎 Diamond</span>
-          <span class="badge bg-secondary bg-opacity-25 text-color rounded-pill">{{ tier_counts.diamond or 0 }}</span>
+          <i class="bi bi-gem" style="color: var(--tier-diamond);"></i>
+          <span>Diamond</span>
+          <span class="tier-count-chip">{{ tier_counts.diamond or 0 }}</span>
         </button>
         <button type="button" class="tier-selector-pill" onclick="filtraPerTier('gold', this)">
-          <span class="badge-tier badge-tier-gold" style="padding: 2px 6px;">🥇 Gold</span>
-          <span class="badge bg-secondary bg-opacity-25 text-color rounded-pill">{{ tier_counts.gold or 0 }}</span>
+          <i class="bi bi-award-fill" style="color: var(--tier-gold);"></i>
+          <span>Gold</span>
+          <span class="tier-count-chip">{{ tier_counts.gold or 0 }}</span>
         </button>
         <button type="button" class="tier-selector-pill" onclick="filtraPerTier('silver', this)">
-          <span class="badge-tier badge-tier-silver" style="padding: 2px 6px;">🥈 Silver</span>
-          <span class="badge bg-secondary bg-opacity-25 text-color rounded-pill">{{ tier_counts.silver or 0 }}</span>
+          <i class="bi bi-shield-fill" style="color: var(--tier-silver);"></i>
+          <span>Silver</span>
+          <span class="tier-count-chip">{{ tier_counts.silver or 0 }}</span>
         </button>
         <button type="button" class="tier-selector-pill" onclick="filtraPerTier('bronze', this)">
-          <span class="badge-tier badge-tier-bronze" style="padding: 2px 6px;">🥉 Bronze</span>
-          <span class="badge bg-secondary bg-opacity-25 text-color rounded-pill">{{ tier_counts.bronze or 0 }}</span>
+          <i class="bi bi-circle-fill" style="color: var(--tier-bronze); font-size: 0.65rem;"></i>
+          <span>Bronze</span>
+          <span class="tier-count-chip">{{ tier_counts.bronze or 0 }}</span>
         </button>
       </div>
 
-      <!-- View Switcher -->
-      <div class="d-flex align-items-center gap-2 bg-light p-1 rounded-3 border">
-        <span class="small text-muted fw-bold px-2 d-none d-sm-inline">Vista:</span>
+      <!-- Segmented View Switcher -->
+      <div class="pro-segmented">
         <button type="button" class="view-switcher-btn active" id="btnViewUnified" onclick="cambiaVista('unified')" title="Vista Tabella Unificata">
           <i class="bi bi-table"></i> Tabella
         </button>
@@ -486,7 +500,7 @@
         <div class="position-relative">
           <input type="text" id="liveSearchInput" name="search" class="form-control ps-4"
                  placeholder="Cerca per nome, zona o tel..." value="{{ request.args.get('search', '') }}" onkeyup="eseguiRicercaClientSide(this.value)">
-          <i class="bi bi-search position-absolute top-50 start-0 translate-middle-y ms-2 text-muted small"></i>
+          <i class="bi bi-search position-absolute top-50 start-0 translate-middle-y ms-2.5 text-muted small"></i>
         </div>
       </div>
 
@@ -504,9 +518,9 @@
         <label class="form-label" for="statoSelect">Stato Cliente</label>
         <select id="statoSelect" name="stato" class="form-select" onchange="filtraPerStato(this.value)">
           <option value="">Tutti gli stati</option>
-          <option value="attivo" {% if request.args.get('stato') == 'attivo' %}selected{% endif %}>🟢 Attivi (questo mese)</option>
-          <option value="bloccato" {% if request.args.get('stato') == 'bloccato' %}selected{% endif %}>🔴 Bloccati (dal mese prec.)</option>
-          <option value="inattivo" {% if request.args.get('stato') == 'inattivo' %}selected{% endif %}>⚪ Inattivi (60+ gg)</option>
+          <option value="attivo" {% if request.args.get('stato') == 'attivo' %}selected{% endif %}>Attivi (questo mese)</option>
+          <option value="bloccato" {% if request.args.get('stato') == 'bloccato' %}selected{% endif %}>Bloccati (dal mese prec.)</option>
+          <option value="inattivo" {% if request.args.get('stato') == 'inattivo' %}selected{% endif %}>Inattivi (60+ gg)</option>
         </select>
       </div>
 
@@ -522,8 +536,8 @@
       </div>
 
       <div class="col-6 col-md-4 col-lg-3 d-flex gap-2">
-        <button type="submit" class="btn btn-primary rounded-4 w-100 fw-semibold">Filtra</button>
-        <a href="{{ url_for('clienti') }}" class="btn btn-outline-secondary rounded-4 px-3" title="Resetta Filtri"><i class="bi bi-arrow-counterclockwise"></i></a>
+        <button type="submit" class="btn btn-primary rounded-3 w-100 fw-semibold">Applica Filtri</button>
+        <a href="{{ url_for('clienti') }}" class="btn btn-outline-secondary rounded-3 px-3" title="Resetta Filtri"><i class="bi bi-arrow-counterclockwise"></i></a>
       </div>
     </form>
   </div>
@@ -578,19 +592,24 @@
 
                   <!-- Client Name & Tier -->
                   <td>
-                    <div class="d-flex align-items-center gap-2">
-                      <a class="text-decoration-none fw-bold text-color hover-primary" href="{{ url_for('cliente_scheda', id=cliente.id) }}">
-                        {{ cliente.nome }}
-                      </a>
-                      <span class="badge-tier badge-tier-{{ cliente.tier }}">
-                        {{ cliente.tier_badge }}
-                      </span>
-                    </div>
-                    {% if cliente.visita_str %}
-                      <div class="small text-muted mt-0.5">
-                        <i class="bi bi-calendar-event text-primary me-1"></i>Visita: {{ cliente.visita_str }}
+                    <div class="d-flex align-items-center gap-2.5">
+                      <span class="pro-avatar">{{ (cliente.nome or 'C')[:2]|upper }}</span>
+                      <div class="min-w-0">
+                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                          <a class="text-decoration-none fw-bold text-color hover-primary" href="{{ url_for('cliente_scheda', id=cliente.id) }}">
+                            {{ cliente.nome }}
+                          </a>
+                          <span class="badge-tier badge-tier-{{ cliente.tier }}">
+                            {{ cliente.tier_badge }}
+                          </span>
+                        </div>
+                        {% if cliente.visita_str %}
+                          <div class="small text-muted mt-0.5">
+                            <i class="bi bi-calendar-event text-primary me-1"></i>Visita: {{ cliente.visita_str }}
+                          </div>
+                        {% endif %}
                       </div>
-                    {% endif %}
+                    </div>
                   </td>
 
                   <!-- Zone & Logistics -->

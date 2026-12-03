@@ -22,21 +22,21 @@
   .whatsapp-banner {
     background-color: var(--card-bg);
     border: 1px solid var(--border-color);
-    border-left: 5px solid #25D366;
+    border-left: 3.5px solid #16a34a;
     border-radius: var(--radius);
-    padding: 1.25rem 1.5rem;
+    padding: 1.3rem 1.45rem;
     box-shadow: var(--shadow-sm);
   }
   .whatsapp-icon-wrapper {
-    width: 48px;
-    height: 48px;
-    border-radius: 14px;
-    background-color: rgba(37, 211, 102, 0.1);
-    color: #25D366;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    background-color: rgba(22, 163, 74, 0.1);
+    color: #16a34a;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 1.5rem;
+    font-size: 1.35rem;
   }
   .whatsapp-num {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -275,25 +275,35 @@
       </div>
     </div>
 
-    <div class="d-flex flex-wrap gap-2">
-      <button type="button" class="btn btn-light rounded-4 px-3.5 py-2.5 fw-bold d-flex align-items-center gap-2 shadow-sm"
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      <button type="button" class="btn hero-primary-btn"
               data-bs-toggle="modal" data-bs-target="#modalAggiornamentoSettimanale">
-        <i class="bi bi-calendar-plus-fill text-primary"></i> Aggiornamento Settimanale
+        <i class="bi bi-calendar-plus-fill text-primary"></i> Aggiorna Settimana
       </button>
-      <a href="{{ url_for('comparatore_listino', cliente_id=cliente.id) }}" class="btn rounded-4 px-3 py-2.5 fw-semibold d-flex align-items-center gap-2"
-         style="background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.22);">
-        <i class="bi bi-calculator-fill text-warning"></i> Comparatore
-        {% if cliente.fatturato_stimato_mensile and cliente.fatturato_stimato_mensile > 0 %}
-          <span class="badge bg-success text-white ms-1 px-2 py-0.5 rounded-pill" style="font-size: 0.72rem;">€ {{ "%.2f"|format(cliente.fatturato_stimato_mensile) }}/m</span>
-        {% endif %}
+      <a href="{{ url_for('modifica_cliente', id=cliente.id) }}" class="btn hero-glass-btn">
+        <i class="bi bi-pencil-square text-info"></i> Modifica
       </a>
-      <a href="{{ url_for('modifica_cliente', id=cliente.id) }}" class="btn btn-warning rounded-4 px-3.5 py-2.5 fw-bold d-flex align-items-center gap-2">
-        <i class="bi bi-pencil-square"></i> Modifica
-      </a>
-      <a href="{{ url_for('clienti') }}" class="btn rounded-4 px-3 py-2.5 fw-semibold d-flex align-items-center gap-2"
-         style="background: rgba(255,255,255,0.1); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.18);">
-        <i class="bi bi-arrow-left"></i> Lista
-      </a>
+      <div class="dropdown">
+        <button class="btn hero-glass-btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+          <i class="bi bi-three-dots"></i> Altro
+        </button>
+        <ul class="dropdown-menu dropdown-menu-end">
+          <li>
+            <a class="dropdown-item" href="{{ url_for('comparatore_listino', cliente_id=cliente.id) }}">
+              <i class="bi bi-sliders text-primary"></i> Comparatore Offerte
+              {% if cliente.fatturato_stimato_mensile and cliente.fatturato_stimato_mensile > 0 %}
+                <span class="badge bg-success-subtle text-success ms-auto">€ {{ "%.2f"|format(cliente.fatturato_stimato_mensile) }}/m</span>
+              {% endif %}
+            </a>
+          </li>
+          <li><hr class="dropdown-divider"></li>
+          <li>
+            <a class="dropdown-item" href="{{ url_for('clienti') }}">
+              <i class="bi bi-arrow-left text-muted"></i> Torna a Lista Clienti
+            </a>
+          </li>
+        </ul>
+      </div>
     </div>
   </div>
 
@@ -476,7 +486,7 @@
               {% if gap_potenziale > 0 %}
                 € {{ "%.2f"|format(gap_potenziale) }}
               {% elif cliente.fatturato_stimato_mensile and cliente.fatturato_stimato_mensile > 0 %}
-                <span class="fs-6 text-success fw-bold">Target Raggiunto 🎉</span>
+                <span class="fs-6 text-success fw-bold"><i class="bi bi-check-circle-fill me-1"></i>Target Raggiunto</span>
               {% else %}
                 <span class="fs-6 text-muted fw-normal">–</span>
               {% endif %}
@@ -666,7 +676,7 @@
                   <span class="text-color">{{ log.descrizione }}</span>
                 </div>
                 <span class="text-muted small text-nowrap" style="font-size: 0.72rem;">
-                  {{ log.data.strftime("%d/%m/%Y") if log.data else '–' }}
+                  {{ log.data.strftime("%d/%m/%Y") if log.data and log.data.strftime else (log.data[:10] if log.data else '–') }}
                 </span>
               </div>
             {% endfor %}
@@ -1500,7 +1510,7 @@
 
               <td class="small text-muted">
                 {% if prodotti_data.get(pid) %}
-                  {{ prodotti_data[pid].strftime("%d/%m/%Y") }}
+                  {{ prodotti_data[pid].strftime("%d/%m/%Y") if prodotti_data[pid].strftime else prodotti_data[pid][:10] }}
                 {% else %}
                   <span class="text-muted">–</span>
                 {% endif %}
