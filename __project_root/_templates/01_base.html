@@ -907,10 +907,233 @@
       transform: translateX(3px);
     }
 
+    /* =================================================================
+       PRO GRAPHIC DESIGNER LAYER: SPOTLIGHT, SHEEN, STAGGER & MOTION
+       ================================================================= */
+    #proTopProgress {
+      position: fixed;
+      top: 0;
+      left: 0;
+      height: 3px;
+      width: 0%;
+      z-index: 9999;
+      background: linear-gradient(90deg, #4f46e5 0%, #0ea5e9 50%, #10b981 100%);
+      box-shadow: 0 0 12px rgba(14, 165, 233, 0.65);
+      opacity: 0;
+      pointer-events: none;
+      transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+    }
+
+    /* Animated Aurora Highlight on Executive Heroes */
+    @keyframes heroAuroraShift {
+      0% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.92; }
+      50% { transform: translate3d(-1.5%, 1.5%, 0) scale(1.04); opacity: 1; }
+      100% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.92; }
+    }
+    .executive-hero, .dashboard-welcome-card, .crm-header-card, .stats-welcome-card {
+      box-shadow: 0 20px 44px -14px rgba(15, 23, 42, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    }
+    .executive-hero::before, .dashboard-welcome-card::before, .crm-header-card::after, .stats-welcome-card::after {
+      animation: heroAuroraShift 12s ease-in-out infinite;
+    }
+
+    /* Cursor-Tracking Radial Spotlight on Interactive Cards */
+    .pro-spotlight,
+    .bento-accel-card,
+    .metric-card,
+    .kpi-card,
+    .revenue-kpi-card,
+    .visit-kpi-card,
+    .orders-kpi-card,
+    .analytics-card,
+    .quick-action-btn,
+    .client-card-item,
+    .detail-card,
+    .listini-card {
+      position: relative;
+      overflow: hidden;
+    }
+    .pro-spotlight::after,
+    .bento-accel-card::after,
+    .metric-card::after,
+    .kpi-card::after,
+    .revenue-kpi-card::after,
+    .visit-kpi-card::after,
+    .orders-kpi-card::after,
+    .analytics-card::after,
+    .quick-action-btn::after,
+    .client-card-item::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.28s ease;
+      background: radial-gradient(
+        260px circle at var(--mx, 50%) var(--my, 50%),
+        rgba(99, 102, 241, 0.11),
+        transparent 68%
+      );
+      z-index: 0;
+    }
+    .pro-spotlight:hover::after,
+    .bento-accel-card:hover::after,
+    .metric-card:hover::after,
+    .kpi-card:hover::after,
+    .revenue-kpi-card:hover::after,
+    .visit-kpi-card:hover::after,
+    .orders-kpi-card:hover::after,
+    .analytics-card:hover::after,
+    .quick-action-btn:hover::after,
+    .client-card-item:hover::after {
+      opacity: 1;
+    }
+    .bento-accel-card > *,
+    .metric-card > *,
+    .kpi-card > *,
+    .revenue-kpi-card > *,
+    .visit-kpi-card > *,
+    .orders-kpi-card > *,
+    .analytics-card > *,
+    .quick-action-btn > *,
+    .client-card-item > * {
+      position: relative;
+      z-index: 1;
+    }
+
+    /* Glossy Light Sweep on Primary & Gradient Buttons */
+    .btn-primary, .btn-success, .btn-pro-sheen {
+      position: relative;
+      overflow: hidden;
+    }
+    .btn-primary::after, .btn-success::after, .btn-pro-sheen::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: -120%;
+      width: 60%;
+      height: 100%;
+      background: linear-gradient(110deg, transparent 0%, rgba(255, 255, 255, 0.26) 50%, transparent 100%);
+      transform: skewX(-18deg);
+      transition: left 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: none;
+    }
+    .btn-primary:hover::after, .btn-success:hover::after, .btn-pro-sheen:hover::after {
+      left: 145%;
+    }
+
+    /* Subtle Staggered Entrance Animation */
+    @keyframes proRevealUp {
+      from {
+        opacity: 0;
+        transform: translate3d(0, 12px, 0) scale(0.992);
+      }
+      to {
+        opacity: 1;
+        transform: translate3d(0, 0, 0) scale(1);
+      }
+    }
+    .pro-reveal-pending {
+      opacity: 0;
+      transform: translate3d(0, 12px, 0) scale(0.992);
+    }
+    .pro-reveal-in {
+      animation: proRevealUp 0.48s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .pro-reveal-pending { opacity: 1; transform: none; }
+      .pro-reveal-in { animation: none; }
+      .executive-hero::before, .dashboard-welcome-card::before, .crm-header-card::after, .stats-welcome-card::after { animation: none; }
+    }
+
+    /* Sidebar Live Pill & Topbar Date Chip */
+    .sidebar-live-status {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.45rem 0.75rem;
+      margin-bottom: 0.55rem;
+      border-radius: 10px;
+      background: rgba(16, 185, 129, 0.08);
+      border: 1px solid rgba(16, 185, 129, 0.2);
+      color: #6ee7b7;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.03em;
+    }
+    .sidebar.collapsed .sidebar-live-status span.live-label,
+    .sidebar.collapsed .sidebar-live-status span.live-badge {
+      display: none;
+    }
+    .sidebar.collapsed .sidebar-live-status {
+      justify-content: center;
+      padding: 0.45rem;
+    }
+
+    .top-date-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 0.36rem 0.75rem;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-color);
+      text-transform: capitalize;
+    }
+
+    /* Global Floating Pro Toast */
+    #proToastContainer {
+      position: fixed;
+      bottom: 22px;
+      right: 22px;
+      z-index: 1085;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      pointer-events: none;
+    }
+    .pro-toast {
+      pointer-events: auto;
+      min-width: 260px;
+      max-width: 360px;
+      background: var(--card-bg-glass);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border-strong);
+      border-left: 4px solid var(--primary);
+      border-radius: 14px;
+      padding: 0.78rem 1rem;
+      box-shadow: var(--shadow-lg);
+      color: var(--text-color);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      animation: proRevealUp 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .pro-toast.toast-success { border-left-color: var(--success); }
+    .pro-toast.toast-warning { border-left-color: var(--warning); }
+    .pro-toast.toast-danger { border-left-color: var(--danger); }
+
+    @media (max-width: 768px) {
+      #proToastContainer {
+        bottom: 82px;
+        right: 12px;
+        left: 12px;
+      }
+      .pro-toast { max-width: 100%; }
+    }
+
     {% block styles %}{% endblock %}
   </style>
 </head>
 <body>
+  <div id="proTopProgress" aria-hidden="true"></div>
+  <div id="proToastContainer" aria-live="polite"></div>
 
   <!-- Mobile Sidebar Backdrop -->
   <div id="sidebarMobileBackdrop" class="d-none" style="position:fixed;inset:0;background:rgba(2,6,23,0.52);backdrop-filter:blur(3px);z-index:1029;"></div>
@@ -1024,8 +1247,17 @@
       </li>
     </ul>
 
+    <!-- Live System Pill -->
+    <div class="sidebar-live-status mt-auto" title="Stato clienti aggiornato in tempo reale">
+      <span class="d-inline-flex align-items-center gap-2">
+        <span class="status-pulse-dot pulse-green m-0"></span>
+        <span class="live-label">Tempo Reale</span>
+      </span>
+      <span class="live-badge badge rounded-pill" style="background: rgba(16,185,129,0.2); color: #6ee7b7; font-size: 0.6rem;">LIVE</span>
+    </div>
+
     <!-- Theme Toggle Button -->
-    <button class="theme-toggle-btn" id="themeToggleBtn">
+    <button class="theme-toggle-btn mt-0" id="themeToggleBtn">
       <i class="bi bi-moon-stars-fill" id="themeIcon"></i>
       <span id="themeText">Modalità Scura</span>
     </button>
@@ -1078,6 +1310,10 @@
       </div>
 
       <div class="d-flex align-items-center gap-2">
+        <span class="top-date-chip d-none d-xl-inline-flex" id="proTopDateChip">
+          <i class="bi bi-calendar3 text-primary"></i>
+          <span>Oggi</span>
+        </span>
         <button type="button" id="topCmdPaletteBtn" class="top-cmd-trigger d-none d-lg-inline-flex" title="Vai subito a qualsiasi sezione (⌘K)">
           <span><i class="bi bi-search me-2"></i>Vai rapido...</span>
           <span class="top-cmd-kbd">⌘K</span>
@@ -2452,6 +2688,166 @@
         messagesArea.scrollTop = messagesArea.scrollHeight;
       }
     });
+  </script>
+
+  <!-- Global Pro Graphic Designer Effects Engine -->
+  <script>
+    (function() {
+      // 1. Floating Toast Notification API
+      window.showProToast = function(message, type = "primary", duration = 3400) {
+        const container = document.getElementById("proToastContainer");
+        if (!container || !message) return;
+        const iconMap = {
+          success: "bi-check-circle-fill text-success",
+          warning: "bi-exclamation-triangle-fill text-warning",
+          danger: "bi-x-circle-fill text-danger",
+          primary: "bi-stars text-primary"
+        };
+        const toast = document.createElement("div");
+        toast.className = `pro-toast toast-${type}`;
+        toast.innerHTML = `<i class="bi ${iconMap[type] || iconMap.primary} fs-5 flex-shrink-0"></i><span>${String(message)}</span>`;
+        container.appendChild(toast);
+        setTimeout(() => {
+          toast.style.transition = "opacity 0.25s ease, transform 0.25s ease";
+          toast.style.opacity = "0";
+          toast.style.transform = "translateY(6px)";
+          setTimeout(() => toast.remove(), 260);
+        }, duration);
+      };
+
+      // 2. Topbar Formatted Date Chip
+      const dateChipEl = document.querySelector("#proTopDateChip span");
+      if (dateChipEl) {
+        try {
+          const now = new Date();
+          dateChipEl.textContent = now.toLocaleDateString("it-IT", {
+            weekday: "short",
+            day: "numeric",
+            month: "short"
+          });
+        } catch (e) {}
+      }
+
+      // 3. Top Navigation Progress Bar
+      const progressEl = document.getElementById("proTopProgress");
+      function startProgress() {
+        if (!progressEl) return;
+        progressEl.style.opacity = "1";
+        progressEl.style.width = "35%";
+        setTimeout(() => { progressEl.style.width = "76%"; }, 140);
+      }
+      function resetProgress() {
+        if (!progressEl) return;
+        progressEl.style.opacity = "0";
+        progressEl.style.width = "0%";
+      }
+      window.addEventListener("pageshow", resetProgress);
+      document.addEventListener("click", (e) => {
+        const a = e.target.closest("a[href]");
+        if (!a) return;
+        const href = a.getAttribute("href") || "";
+        if (
+          !href ||
+          href.startsWith("#") ||
+          href.startsWith("javascript:") ||
+          a.hasAttribute("download") ||
+          a.target === "_blank" ||
+          e.metaKey || e.ctrlKey || e.shiftKey
+        ) return;
+        startProgress();
+      });
+
+      // 4. Cursor-Tracking Radial Spotlight
+      const spotlightSel = ".pro-spotlight, .bento-accel-card, .metric-card, .kpi-card, .revenue-kpi-card, .visit-kpi-card, .orders-kpi-card, .analytics-card, .quick-action-btn, .client-card-item";
+      document.addEventListener("pointermove", (e) => {
+        const card = e.target.closest(spotlightSel);
+        if (!card) return;
+        const rect = card.getBoundingClientRect();
+        card.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+        card.style.setProperty("--my", `${e.clientY - rect.top}px`);
+      }, { passive: true });
+
+      // 5. Staggered Scroll-Reveal & KPI Count-Up
+      document.addEventListener("DOMContentLoaded", () => {
+        const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const revealTargets = document.querySelectorAll(
+          ".bento-accel-card, .metric-card, .kpi-card, .revenue-kpi-card, .visit-kpi-card, .orders-kpi-card, .analytics-card, .category-grid-card, .panel-card, .table-card, .table-container-card, .day-column-card"
+        );
+        if (!reducedMotion && "IntersectionObserver" in window && revealTargets.length) {
+          const obs = new IntersectionObserver((entries) => {
+            let batchIdx = 0;
+            entries.forEach((entry) => {
+              if (!entry.isIntersecting) return;
+              const el = entry.target;
+              el.style.animationDelay = `${Math.min(batchIdx * 45, 260)}ms`;
+              el.classList.remove("pro-reveal-pending");
+              el.classList.add("pro-reveal-in");
+              batchIdx++;
+              obs.unobserve(el);
+            });
+          }, { threshold: 0.04, rootMargin: "0px 0px -10px 0px" });
+
+          revealTargets.forEach((el) => {
+            const rect = el.getBoundingClientRect();
+            if (rect.top > window.innerHeight * 0.92) {
+              el.classList.add("pro-reveal-pending");
+            }
+            obs.observe(el);
+          });
+        }
+
+        // KPI Count-Up Animation on leaf numeric KPIs
+        if (!reducedMotion) {
+          const kpiEls = document.querySelectorAll(".metric-value, .kpi-num, .kpi-value, .kpi-val, .analytics-value, .var-kpi-val");
+          kpiEls.forEach((el) => {
+            if (el.children.length > 0) return;
+            const raw = (el.textContent || "").trim();
+            const m = raw.match(/^([^\d\-]*?)(\d[\d\.,]*)(.*)$/);
+            if (!m) return;
+            const prefix = m[1];
+            const numStr = m[2];
+            const suffix = m[3];
+            // Parse Italian or US decimal cleanly
+            const hasComma = numStr.includes(",");
+            const hasDot = numStr.includes(".");
+            let normalized = numStr;
+            let decimals = 0;
+            let useComma = false;
+            if (hasComma && (!hasDot || numStr.lastIndexOf(",") > numStr.lastIndexOf("."))) {
+              decimals = numStr.length - numStr.lastIndexOf(",") - 1;
+              normalized = numStr.replace(/\./g, "").replace(",", ".");
+              useComma = true;
+            } else if (hasDot) {
+              const afterDot = numStr.length - numStr.lastIndexOf(".") - 1;
+              if (afterDot <= 2) {
+                decimals = afterDot;
+                normalized = numStr.replace(/,/g, "");
+              } else {
+                normalized = numStr.replace(/\./g, "");
+              }
+            }
+            const target = parseFloat(normalized);
+            if (!isFinite(target) || target <= 0) return;
+            const duration = 600;
+            const t0 = performance.now();
+            function tick(now) {
+              const p = Math.min(1, (now - t0) / duration);
+              const eased = 1 - Math.pow(1 - p, 3);
+              const cur = target * eased;
+              let formatted = decimals > 0 ? cur.toFixed(decimals) : String(Math.round(cur));
+              if (useComma && decimals > 0) formatted = formatted.replace(".", ",");
+              el.textContent = `${prefix}${formatted}${suffix}`;
+              if (p < 1) {
+                requestAnimationFrame(tick);
+              } else {
+                el.textContent = raw;
+              }
+            }
+            requestAnimationFrame(tick);
+          });
+        }
+      });
+    })();
   </script>
 </body>
 </html>

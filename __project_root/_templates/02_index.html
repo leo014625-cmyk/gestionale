@@ -62,6 +62,13 @@
     box-shadow: var(--shadow-lg);
     border-color: var(--primary-border);
   }
+  .bento-accel-card .bi-arrow-up-right {
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), color 0.2s ease;
+  }
+  .bento-accel-card:hover .bi-arrow-up-right {
+    transform: translate(3px, -3px);
+    color: var(--primary) !important;
+  }
   .bento-accel-icon {
     width: 50px;
     height: 50px;
@@ -72,6 +79,10 @@
     font-size: 1.35rem;
     flex-shrink: 0;
     box-shadow: var(--shadow-sm);
+    transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .bento-accel-card:hover .bento-accel-icon {
+    transform: scale(1.07) rotate(-2deg);
   }
 
   /* Metric Cards */
@@ -246,15 +257,24 @@
   <!-- Hero Banner -->
   <div class="dashboard-welcome-card d-flex flex-wrap justify-content-between align-items-center gap-4">
     <div>
-      <div class="d-flex align-items-center gap-2 mb-2">
+      <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
         <span class="badge rounded-pill px-3 py-1 fw-semibold" style="background: rgba(255,255,255,0.14); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.18); font-size: 0.72rem; letter-spacing: 0.06em;">
           <i class="bi bi-stars text-warning me-1"></i>HORECA SALES COCKPIT
+        </span>
+        <span class="badge rounded-pill px-2.5 py-1 fw-semibold d-inline-flex align-items-center gap-1" style="background: rgba(16,185,129,0.18); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.32); font-size: 0.7rem;">
+          <span class="status-pulse-dot pulse-green m-0"></span>
+          <span>Tempo Reale</span>
         </span>
       </div>
       <h1 class="display-6 fw-bold mb-1">Bentornato, Leonardo 👋</h1>
       <p class="mb-0" style="color: rgba(226, 232, 240, 0.82); font-size: 0.98rem;">Quadro generale del portafoglio clienti, ordini giornalieri e opportunità commerciali.</p>
     </div>
     <div class="d-flex flex-wrap align-items-center gap-2">
+      <a href="/volantini-3" class="btn rounded-4 px-3.5 py-2.5 fw-semibold d-flex align-items-center gap-2"
+         style="background: linear-gradient(135deg, rgba(99,102,241,0.38), rgba(14,165,233,0.35)); color: #ffffff; border: 1px solid rgba(255,255,255,0.24); backdrop-filter: blur(8px);">
+        <i class="bi bi-magic text-warning"></i>
+        <span>Volantini 3.0</span>
+      </a>
       <a href="/ordini#centro-operativo" class="btn rounded-4 px-3.5 py-2.5 fw-semibold d-flex align-items-center gap-2"
          style="background: rgba(255,255,255,0.12); color: #ffffff; border: 1px solid rgba(255,255,255,0.22); backdrop-filter: blur(8px);">
         <i class="bi bi-lightning-charge-fill text-warning"></i>
