@@ -237,17 +237,21 @@
 {% block content %}
 <div class="container-fluid px-0">
 
-  <!-- Header Section -->
-  <div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+  <!-- Executive Header Section -->
+  <div class="executive-hero d-flex flex-wrap align-items-center justify-content-between gap-3" style="overflow: visible;">
     <div>
-      <h1 class="h2 mb-1 fw-bold text-color">Visite & Giri Clienti</h1>
-      <p class="text-muted mb-0">Organizza i passaggi commerciali settimanali per zona, scarica i programmi in PDF per le tue uscite e sincronizza con iOS/macOS.</p>
+      <span class="badge rounded-pill px-3 py-1 fw-semibold mb-2 d-inline-block" style="background: rgba(255,255,255,0.14); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.2); font-size: 0.72rem;">
+        <i class="bi bi-calendar-check-fill text-info me-1"></i>PIANIFICAZIONE TERRITORIO
+      </span>
+      <h1 class="display-6 mb-1 fw-bold">Visite &amp; Giri Clienti</h1>
+      <p class="mb-0" style="color: rgba(226,232,240,0.82);">Organizza i passaggi commerciali settimanali per zona, scarica i programmi in PDF e sincronizza con iOS/macOS.</p>
     </div>
     
     <div class="d-flex gap-2 flex-wrap">
       <!-- PDF Programma Download Dropdown -->
       <div class="dropdown">
-        <button class="btn btn-outline-danger rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2 shadow-xs dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">
+        <button class="btn rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2 dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false"
+                style="background: rgba(239,68,68,0.22); color: #fecaca; border: 1px solid rgba(239,68,68,0.4);">
           <i class="bi bi-file-earmark-pdf-fill"></i>
           <span>Scarica Programma PDF</span>
         </button>
@@ -286,12 +290,13 @@
         </ul>
       </div>
 
-      <button class="btn btn-outline-secondary rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2" onclick="copyIcalLink()">
-        <i class="bi bi-calendar-event-fill text-primary"></i>
+      <button class="btn rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2" onclick="copyIcalLink()"
+              style="background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.22);">
+        <i class="bi bi-calendar-event-fill text-info"></i>
         <span>Sincronizza iPhone</span>
       </button>
-      <button class="btn btn-primary rounded-4 px-4 py-2 fw-semibold d-flex align-items-center gap-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#modalNuovaVisita">
-        <i class="bi bi-calendar-plus-fill"></i>
+      <button class="btn btn-light rounded-4 px-4 py-2 fw-bold d-flex align-items-center gap-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#modalNuovaVisita">
+        <i class="bi bi-calendar-plus-fill text-primary"></i>
         <span>Nuova Visita</span>
       </button>
     </div>

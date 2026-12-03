@@ -172,39 +172,44 @@
 {% block content %}
 <div class="container-fluid px-0">
 
-  <!-- Header Section -->
-  <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
+  <!-- Executive Header Section -->
+  <div class="executive-hero d-flex flex-wrap justify-content-between align-items-center gap-3">
     <div>
-      <h1 class="h2 mb-1">Volantini & Offerte BETA</h1>
-      <p class="text-muted mb-0">Gestisci i volantini avanzati e le promozioni create con l'editor Drag & Drop in tempo reale.</p>
+      <span class="badge rounded-pill px-3 py-1 fw-semibold mb-2 d-inline-block" style="background: rgba(255,255,255,0.14); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.2); font-size: 0.72rem;">
+        <i class="bi bi-palette-fill text-info me-1"></i>STUDIO VOLANTINI &amp; PROMOZIONI
+      </span>
+      <h1 class="display-6 fw-bold mb-1">Volantini &amp; Offerte BETA</h1>
+      <p class="mb-0" style="color: rgba(226,232,240,0.82);">Gestisci i volantini avanzati e le promozioni create con l'editor Drag &amp; Drop in tempo reale.</p>
     </div>
 
-    <div class="d-flex gap-2 align-items-center mt-2 mt-md-0 flex-wrap">
+    <div class="d-flex gap-2 align-items-center flex-wrap">
       <!-- Pulsante InPublish Studio Wizard -->
-      <button type="button" class="btn btn-primary rounded-4 px-3 py-2 fw-bold d-flex align-items-center gap-2 shadow" data-bs-toggle="modal" data-bs-target="#modalInPublishStudio" style="background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%); border: none; box-shadow: 0 4px 14px rgba(79, 70, 229, 0.35) !important;">
+      <button type="button" class="btn btn-primary rounded-4 px-3 py-2 fw-bold d-flex align-items-center gap-2 shadow" data-bs-toggle="modal" data-bs-target="#modalInPublishStudio" style="background: linear-gradient(135deg, #4f46e5 0%, #7c3aed 100%); border: 1px solid rgba(255,255,255,0.22);">
         <i class="bi bi-magic fs-5"></i> <span>Crea da PDF (InPublish Studio)</span>
       </button>
 
       <!-- Pulsante Gestione Sfondi Categorie & Logo Fisso -->
-      <button type="button" class="btn btn-outline-dark rounded-4 px-3 py-2 fw-bold d-flex align-items-center gap-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#modalImpostazioniVolantini">
-        <i class="bi bi-sliders text-primary fs-5"></i> <span>Sfondi Categorie & Logo Fisso</span>
+      <button type="button" class="btn btn-light rounded-4 px-3 py-2 fw-bold d-flex align-items-center gap-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#modalImpostazioniVolantini">
+        <i class="bi bi-sliders text-primary fs-5"></i> <span>Sfondi &amp; Logo</span>
       </button>
 
       <!-- Pulsante Promo Mensili -->
-      <button type="button" class="btn btn-outline-primary rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#modalCaricaPromoMensili">
+      <button type="button" class="btn rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2"
+              style="background: rgba(56,189,248,0.18); color: #e0f2fe; border: 1px solid rgba(56,189,248,0.35);"
+              data-bs-toggle="modal" data-bs-target="#modalCaricaPromoMensili">
         <i class="bi bi-file-earmark-pdf-fill"></i> Carica Promo Mensili
       </button>
 
       <!-- Pulsante Promo Scadenze -->
-      <button type="button" class="btn btn-outline-danger rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2 shadow-sm" data-bs-toggle="modal" data-bs-target="#modalCaricaPromoScadenze">
+      <button type="button" class="btn rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2"
+              style="background: rgba(239,68,68,0.2); color: #fecaca; border: 1px solid rgba(239,68,68,0.38);"
+              data-bs-toggle="modal" data-bs-target="#modalCaricaPromoScadenze">
         <i class="bi bi-clock-history"></i> Carica Promo Scadenze
       </button>
 
-      <a href="{{ url_for('beta_volantino') }}" class="btn btn-outline-dark rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2 shadow-sm">
+      <a href="{{ url_for('beta_volantino') }}" class="btn rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2"
+         style="background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.2);">
         <i class="bi bi-plus-circle-fill"></i> Nuovo Foglio Vuoto
-      </a>
-      <a href="{{ url_for('index') }}" class="btn btn-outline-secondary rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2">
-        <i class="bi bi-house-door"></i> Dashboard
       </a>
     </div>
   </div>

@@ -13,17 +13,25 @@
 {% set tel_raw = cliente.telefono or cliente.cellulare or '' %}
 {% set whatsapp_number = tel_raw|replace(' ', '')|replace('+','')|replace('-','')|replace('(','')|replace(')','') %}
 
-<div class="d-flex align-items-center justify-content-between mb-4">
-  <h1 class="mb-0">Modifica Cliente</h1>
-  <div class="d-flex gap-2">
-    <a href="{{ url_for('clienti') }}" class="btn btn-outline-secondary">
+<div class="container-fluid px-0">
+<div class="executive-hero d-flex flex-wrap align-items-center justify-content-between gap-3">
+  <div>
+    <span class="badge rounded-pill px-3 py-1 fw-semibold mb-2 d-inline-block" style="background: rgba(255,255,255,0.14); color: #e2e8f0; border: 1px solid rgba(255,255,255,0.2); font-size: 0.72rem;">
+      <i class="bi bi-pencil-square text-warning me-1"></i>MODIFICA ANAGRAFICA &amp; LISTINO
+    </span>
+    <h1 class="display-6 fw-bold mb-1">{{ cliente.nome }}</h1>
+    <p class="mb-0" style="color: rgba(226,232,240,0.82);">Aggiorna dati commerciali, prodotti lavorati, import PDF e giri di consegna.</p>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    <a href="{{ url_for('clienti') }}" class="btn rounded-4 px-3 py-2 fw-semibold d-flex align-items-center gap-2"
+       style="background: rgba(255,255,255,0.12); color: #fff; border: 1px solid rgba(255,255,255,0.2);">
       <i class="bi bi-arrow-left"></i> Indietro
     </a>
-    <a href="{{ url_for('comparatore_listino', cliente_id=cliente.id) }}" class="btn btn-outline-primary" title="Apri comparatore e genera preventivo PDF con i prodotti assegnati">
-      <i class="bi bi-file-earmark-pdf-fill text-danger me-1"></i> Comparatore & Preventivo PDF
+    <a href="{{ url_for('comparatore_listino', cliente_id=cliente.id) }}" class="btn btn-light rounded-4 px-3 py-2 fw-bold d-flex align-items-center gap-2 shadow-sm" title="Apri comparatore e genera preventivo PDF con i prodotti assegnati">
+      <i class="bi bi-file-earmark-pdf-fill text-danger"></i> Comparatore &amp; Preventivo
     </a>
-    <button form="form-modifica-cliente" class="btn btn-primary">
-      <i class="bi bi-save"></i> Salva
+    <button form="form-modifica-cliente" class="btn btn-success rounded-4 px-4 py-2 fw-bold d-flex align-items-center gap-2 shadow-sm">
+      <i class="bi bi-save-fill"></i> Salva
     </button>
   </div>
 </div>
@@ -36,7 +44,7 @@
 
 {# ✅ CARD IMPORT PDF FUORI DAL FORM PRINCIPALE #}
 <div class="card shadow-sm rounded-4 mb-4">
-  <div class="card-header bg-white border-0 pt-4 px-4">
+  <div class="card-header border-bottom pt-3 px-4">
     <div class="d-flex align-items-center justify-content-between flex-wrap gap-2">
       <div>
         <h5 class="mb-0"><i class="bi bi-magic me-2"></i>Import PDF prodotti lavorati</h5>
@@ -257,7 +265,7 @@
 
   <!-- PIANIFICAZIONE CONSEGNE E VISITE -->
   <div class="card shadow-sm rounded-4 mb-4">
-    <div class="card-header bg-white border-0 pt-4 px-4">
+    <div class="card-header border-bottom pt-3 px-4">
       <h5 class="mb-0"><i class="bi bi-calendar-event me-2 text-primary"></i>Pianificazione Consegne e Visite</h5>
       <div class="text-muted small">Configura i giorni di scarico merci e la programmazione delle visite ricorrenti.</div>
     </div>
@@ -342,7 +350,7 @@
 
   <!-- FATTURATO -->
   <div class="card shadow-sm rounded-4 mb-4">
-    <div class="card-header bg-white border-0 pt-4 px-4">
+    <div class="card-header border-bottom pt-3 px-4">
       <div>
         <h5 class="mb-0"><i class="bi bi-graph-up me-2"></i>Gestione Fatturato</h5>
         <div class="text-muted small">Aggiungi nuovi record di fatturato a sinistra e gestisci lo storico a destra.</div>
@@ -1070,6 +1078,7 @@
       </div>
     </div>
   </div>
+</div>
 {% endblock %}
 
 {% block scripts %}

@@ -930,10 +930,10 @@
       50% { transform: translate3d(-1.5%, 1.5%, 0) scale(1.04); opacity: 1; }
       100% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.92; }
     }
-    .executive-hero, .dashboard-welcome-card, .crm-header-card, .stats-welcome-card {
+    .executive-hero, .dashboard-welcome-card, .crm-header-card, .stats-welcome-card, .hero-comparatore {
       box-shadow: 0 20px 44px -14px rgba(15, 23, 42, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.16);
     }
-    .executive-hero::before, .dashboard-welcome-card::before, .crm-header-card::after, .stats-welcome-card::after {
+    .executive-hero::before, .dashboard-welcome-card::before, .crm-header-card::after, .stats-welcome-card::after, .hero-comparatore::after {
       animation: heroAuroraShift 12s ease-in-out infinite;
     }
 
@@ -945,6 +945,7 @@
     .revenue-kpi-card,
     .visit-kpi-card,
     .orders-kpi-card,
+    .beta-kpi-card,
     .analytics-card,
     .quick-action-btn,
     .client-card-item,
@@ -960,6 +961,7 @@
     .revenue-kpi-card::after,
     .visit-kpi-card::after,
     .orders-kpi-card::after,
+    .beta-kpi-card::after,
     .analytics-card::after,
     .quick-action-btn::after,
     .client-card-item::after {
@@ -983,6 +985,7 @@
     .revenue-kpi-card:hover::after,
     .visit-kpi-card:hover::after,
     .orders-kpi-card:hover::after,
+    .beta-kpi-card:hover::after,
     .analytics-card:hover::after,
     .quick-action-btn:hover::after,
     .client-card-item:hover::after {
@@ -994,6 +997,7 @@
     .revenue-kpi-card > *,
     .visit-kpi-card > *,
     .orders-kpi-card > *,
+    .beta-kpi-card > *,
     .analytics-card > *,
     .quick-action-btn > *,
     .client-card-item > * {
@@ -2758,7 +2762,7 @@
       });
 
       // 4. Cursor-Tracking Radial Spotlight
-      const spotlightSel = ".pro-spotlight, .bento-accel-card, .metric-card, .kpi-card, .revenue-kpi-card, .visit-kpi-card, .orders-kpi-card, .analytics-card, .quick-action-btn, .client-card-item";
+      const spotlightSel = ".pro-spotlight, .bento-accel-card, .metric-card, .kpi-card, .revenue-kpi-card, .visit-kpi-card, .orders-kpi-card, .beta-kpi-card, .analytics-card, .quick-action-btn, .client-card-item";
       document.addEventListener("pointermove", (e) => {
         const card = e.target.closest(spotlightSel);
         if (!card) return;
@@ -2771,7 +2775,7 @@
       document.addEventListener("DOMContentLoaded", () => {
         const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         const revealTargets = document.querySelectorAll(
-          ".bento-accel-card, .metric-card, .kpi-card, .revenue-kpi-card, .visit-kpi-card, .orders-kpi-card, .analytics-card, .category-grid-card, .panel-card, .table-card, .table-container-card, .day-column-card"
+          ".bento-accel-card, .metric-card, .kpi-card, .revenue-kpi-card, .visit-kpi-card, .orders-kpi-card, .beta-kpi-card, .analytics-card, .category-grid-card, .panel-card, .table-card, .table-container-card, .day-column-card"
         );
         if (!reducedMotion && "IntersectionObserver" in window && revealTargets.length) {
           const obs = new IntersectionObserver((entries) => {
