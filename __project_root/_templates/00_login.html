@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Accesso - Pregis Horeca</title>
+  <title>Accesso - Horeca Suite</title>
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -26,70 +26,181 @@
       justify-content: center;
       padding: 1.5rem;
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background-color: #f4f6fa;
-      background-image:
-        radial-gradient(720px circle at 12% 8%, rgba(25, 53, 92, 0.075), transparent 55%),
-        radial-gradient(620px circle at 88% 92%, rgba(230, 81, 0, 0.055), transparent 55%),
-        radial-gradient(rgba(15, 23, 42, 0.06) 1px, transparent 1px);
-      background-size: 100% 100%, 100% 100%, 24px 24px;
-      color: #0f172a;
+      background-color: #050914;
+      color: #f8fafc;
+      overflow: hidden;
+      position: relative;
       -webkit-font-smoothing: antialiased;
     }
 
-    .login-card {
-      width: 100%;
-      max-width: 400px;
-      background: #ffffff;
-      border: 1px solid rgba(25, 53, 92, 0.09);
-      border-radius: 22px;
-      padding: 2.5rem 2.25rem 2.25rem;
-      box-shadow:
-        0 20px 44px -16px rgba(15, 23, 42, 0.14),
-        0 4px 12px -2px rgba(15, 23, 42, 0.05);
-      position: relative;
+    /* ================================================================
+       PROFESSIONAL ANIMATED EXECUTIVE BACKGROUND
+       ================================================================ */
+    .bg-stage {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
       overflow: hidden;
-      animation: loginFadeIn 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+      background: radial-gradient(1200px circle at 50% 45%, #0c1730 0%, #050914 70%);
     }
 
-    .login-card::before {
-      content: '';
+    /* Animated Aurora Mesh Blobs */
+    .aurora-blob {
       position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      height: 3.5px;
-      background: linear-gradient(90deg, #19355c 0%, #1d4ed8 65%, #e65100 100%);
+      border-radius: 50%;
+      filter: blur(95px);
+      will-change: transform;
+      pointer-events: none;
+    }
+    .aurora-1 {
+      width: 580px;
+      height: 580px;
+      top: -180px;
+      left: -140px;
+      background: radial-gradient(circle, rgba(37, 99, 235, 0.55) 0%, rgba(29, 78, 216, 0.08) 70%);
+      animation: auroraDrift1 18s ease-in-out infinite alternate;
+    }
+    .aurora-2 {
+      width: 540px;
+      height: 540px;
+      bottom: -180px;
+      right: -120px;
+      background: radial-gradient(circle, rgba(14, 165, 233, 0.45) 0%, rgba(2, 132, 199, 0.05) 70%);
+      animation: auroraDrift2 22s ease-in-out infinite alternate;
+    }
+    .aurora-3 {
+      width: 420px;
+      height: 420px;
+      top: 42%;
+      left: 58%;
+      background: radial-gradient(circle, rgba(16, 185, 129, 0.24) 0%, rgba(16, 185, 129, 0) 70%);
+      animation: auroraDrift3 26s ease-in-out infinite alternate;
     }
 
-    @keyframes loginFadeIn {
-      from { opacity: 0; transform: translateY(10px) scale(0.99); }
+    @keyframes auroraDrift1 {
+      0% { transform: translate3d(0, 0, 0) scale(1); }
+      50% { transform: translate3d(90px, 60px, 0) scale(1.12); }
+      100% { transform: translate3d(40px, 110px, 0) scale(0.96); }
+    }
+    @keyframes auroraDrift2 {
+      0% { transform: translate3d(0, 0, 0) scale(1); }
+      50% { transform: translate3d(-100px, -65px, 0) scale(1.14); }
+      100% { transform: translate3d(-45px, -115px, 0) scale(0.98); }
+    }
+    @keyframes auroraDrift3 {
+      0% { transform: translate3d(-50%, -50%, 0) scale(0.95); }
+      100% { transform: translate3d(-25%, -70%, 0) scale(1.18); }
+    }
+
+    /* Subtle Architectural Grid + Animated Sheen */
+    .bg-grid {
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(148, 163, 184, 0.055) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(148, 163, 184, 0.055) 1px, transparent 1px);
+      background-size: 46px 46px;
+      mask-image: radial-gradient(ellipse 78% 72% at 50% 50%, #000 32%, transparent 100%);
+      -webkit-mask-image: radial-gradient(ellipse 78% 72% at 50% 50%, #000 32%, transparent 100%);
+      pointer-events: none;
+    }
+
+    .bg-beam {
+      position: absolute;
+      inset: -40%;
+      background: linear-gradient(
+        115deg,
+        transparent 40%,
+        rgba(56, 189, 248, 0.075) 50%,
+        transparent 60%
+      );
+      animation: beamSweep 14s ease-in-out infinite;
+      pointer-events: none;
+    }
+
+    @keyframes beamSweep {
+      0%, 100% { transform: translateX(-28%) rotate(0deg); opacity: 0.4; }
+      50% { transform: translateX(28%) rotate(0deg); opacity: 0.9; }
+    }
+
+    #loginBgCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      pointer-events: none;
+    }
+
+    /* ================================================================
+       MINIMAL EXECUTIVE LOGIN CARD (LOGO + USERNAME + PASSWORD ONLY)
+       ================================================================ */
+    .login-card {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      max-width: 406px;
+      background: rgba(11, 17, 32, 0.72);
+      backdrop-filter: blur(28px);
+      -webkit-backdrop-filter: blur(28px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 24px;
+      padding: 2.55rem 2.25rem 2.3rem;
+      box-shadow:
+        0 30px 70px -16px rgba(0, 0, 0, 0.72),
+        inset 0 1px 0 rgba(255, 255, 255, 0.16);
+      animation: cardEnter 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    @keyframes cardEnter {
+      from { opacity: 0; transform: translateY(16px) scale(0.985); }
       to { opacity: 1; transform: translateY(0) scale(1); }
     }
 
-    .login-logo-wrap {
+    /* Site Brand Logo */
+    .site-logo-block {
       display: flex;
-      justify-content: center;
+      flex-direction: column;
       align-items: center;
+      gap: 0.85rem;
       margin-bottom: 2rem;
     }
 
-    .login-logo-img {
-      max-width: 215px;
-      max-height: 92px;
-      width: auto;
-      height: auto;
-      object-fit: contain;
-      display: block;
+    .site-logo-emblem {
+      width: 62px;
+      height: 62px;
+      border-radius: 18px;
+      background: linear-gradient(135deg, #2563eb 0%, #0ea5e9 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow:
+        0 14px 32px rgba(37, 99, 235, 0.45),
+        inset 0 1px 1px rgba(255, 255, 255, 0.35);
+      position: relative;
     }
 
+    .site-logo-wordmark {
+      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-size: 1.55rem;
+      font-weight: 800;
+      letter-spacing: -0.035em;
+      line-height: 1;
+      background: linear-gradient(135deg, #ffffff 35%, #93c5fd 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin: 0;
+    }
+
+    /* Form Styling */
     .form-label {
       font-family: 'Plus Jakarta Sans', sans-serif;
-      font-size: 0.75rem;
+      font-size: 0.73rem;
       font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: #475569;
-      margin-bottom: 0.42rem;
+      letter-spacing: 0.07em;
+      color: #cbd5e1;
+      margin-bottom: 0.45rem;
     }
 
     .login-input-wrap {
@@ -101,37 +212,38 @@
       left: 14px;
       top: 50%;
       transform: translateY(-50%);
-      color: #94a3b8;
-      font-size: 0.98rem;
+      color: #64748b;
+      font-size: 1rem;
       pointer-events: none;
       transition: color 0.18s ease;
     }
 
     .login-card .form-control {
-      background-color: #f8fafc;
-      border: 1px solid rgba(15, 23, 42, 0.13);
-      border-radius: 12px;
-      color: #0f172a;
+      background-color: rgba(255, 255, 255, 0.055);
+      border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 13px;
+      color: #ffffff;
       font-size: 0.94rem;
       font-weight: 500;
-      padding: 0.72rem 2.7rem 0.72rem 2.55rem;
+      padding: 0.76rem 2.75rem 0.76rem 2.6rem;
       transition: border-color 0.18s ease, box-shadow 0.18s ease, background-color 0.18s ease;
     }
 
     .login-card .form-control::placeholder {
-      color: #94a3b8;
+      color: #64748b;
       font-weight: 400;
     }
 
     .login-card .form-control:focus {
-      background-color: #ffffff;
-      border-color: #19355c;
-      box-shadow: 0 0 0 3.5px rgba(25, 53, 92, 0.12);
+      background-color: rgba(255, 255, 255, 0.09);
+      border-color: #3b82f6;
+      box-shadow: 0 0 0 3.5px rgba(59, 130, 246, 0.25);
+      color: #ffffff;
       outline: none;
     }
 
     .login-input-wrap:focus-within .login-input-icon {
-      color: #19355c;
+      color: #60a5fa;
     }
 
     .login-pwd-toggle {
@@ -141,37 +253,54 @@
       transform: translateY(-50%);
       background: transparent;
       border: none;
-      color: #94a3b8;
+      color: #64748b;
       padding: 4px 6px;
       cursor: pointer;
       transition: color 0.16s ease;
     }
 
     .login-pwd-toggle:hover {
-      color: #19355c;
+      color: #e2e8f0;
     }
 
     .login-submit-btn {
       width: 100%;
-      padding: 0.78rem 1rem;
-      border: none;
-      border-radius: 12px;
-      background: linear-gradient(135deg, #19355c 0%, #1d4ed8 100%);
+      padding: 0.82rem 1rem;
+      border: 1px solid rgba(147, 197, 253, 0.25);
+      border-radius: 13px;
+      background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 55%, #0284c7 100%);
       color: #ffffff;
       font-family: 'Plus Jakarta Sans', sans-serif;
       font-weight: 700;
       font-size: 0.95rem;
       letter-spacing: -0.01em;
-      box-shadow: 0 6px 18px rgba(25, 53, 92, 0.24);
-      transition: transform 0.16s ease, box-shadow 0.2s ease, filter 0.2s ease;
+      box-shadow: 0 10px 26px rgba(37, 99, 235, 0.36);
+      position: relative;
+      overflow: hidden;
+      transition: transform 0.18s ease, box-shadow 0.22s ease;
       cursor: pointer;
+    }
+
+    .login-submit-btn::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: -120%;
+      width: 60%;
+      height: 100%;
+      background: linear-gradient(110deg, transparent 0%, rgba(255, 255, 255, 0.28) 50%, transparent 100%);
+      transform: skewX(-18deg);
+      transition: left 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: none;
     }
 
     .login-submit-btn:hover {
       transform: translateY(-1px);
-      box-shadow: 0 10px 24px rgba(25, 53, 92, 0.32);
-      filter: brightness(1.04);
-      color: #ffffff;
+      box-shadow: 0 14px 32px rgba(37, 99, 235, 0.48);
+    }
+
+    .login-submit-btn:hover::after {
+      left: 145%;
     }
 
     .login-submit-btn:active {
@@ -187,21 +316,50 @@
       display: flex;
       align-items: center;
       gap: 8px;
+      background: rgba(220, 38, 38, 0.16);
+      border: 1px solid rgba(248, 113, 113, 0.32);
+      color: #fecaca;
+    }
+    .login-alert.alert-success {
+      background: rgba(5, 150, 105, 0.18);
+      border-color: rgba(52, 211, 153, 0.32);
+      color: #a7f3d0;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .aurora-blob, .bg-beam, .login-card { animation: none !important; }
     }
   </style>
 </head>
 <body>
+  <!-- Animated Professional Background -->
+  <div class="bg-stage" aria-hidden="true">
+    <div class="aurora-blob aurora-1"></div>
+    <div class="aurora-blob aurora-2"></div>
+    <div class="aurora-blob aurora-3"></div>
+    <div class="bg-grid"></div>
+    <div class="bg-beam"></div>
+    <canvas id="loginBgCanvas"></canvas>
+  </div>
+
+  <!-- Minimal Login Tool (Logo + Username + Password) -->
   <main class="login-card" role="main">
-    <div class="login-logo-wrap">
-      <img src="{{ url_for('static', filename='img/logo-pregis-ufficiale.png') }}"
-           alt="Logo Pregis"
-           class="login-logo-img" />
+    <div class="site-logo-block">
+      <div class="site-logo-emblem" aria-hidden="true">
+        <svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <rect x="4" y="4" width="10" height="14" rx="3" fill="#FFFFFF"/>
+          <rect x="18" y="4" width="10" height="8" rx="3" fill="#FFFFFF" fill-opacity="0.72"/>
+          <rect x="18" y="16" width="10" height="12" rx="3" fill="#FFFFFF"/>
+          <rect x="4" y="22" width="10" height="6" rx="3" fill="#FFFFFF" fill-opacity="0.72"/>
+        </svg>
+      </div>
+      <h1 class="site-logo-wordmark">Horeca Suite</h1>
     </div>
 
     {% with messages = get_flashed_messages(with_categories=true) %}
       {% if messages %}
         {% for category, message in messages %}
-          <div class="alert alert-{{ 'success' if category == 'success' else 'danger' if category == 'danger' else 'warning' }} login-alert" role="alert">
+          <div class="alert alert-{{ 'success' if category == 'success' else 'danger' }} login-alert" role="alert">
             <i class="bi {{ 'bi-check-circle-fill' if category == 'success' else 'bi-exclamation-circle-fill' }}"></i>
             <span>{{ message }}</span>
           </div>
@@ -250,6 +408,7 @@
 
   <script>
     (function() {
+      // 1. Password Visibility Toggle
       const btn = document.getElementById("toggleLoginPwd");
       const pwd = document.getElementById("password");
       const ico = document.getElementById("toggleLoginPwdIcon");
@@ -259,6 +418,113 @@
         pwd.type = show ? "text" : "password";
         if (ico) ico.className = show ? "bi bi-eye-slash" : "bi bi-eye";
       });
+
+      // 2. Smooth 60fps Interactive Constellation Network Background
+      const canvas = document.getElementById("loginBgCanvas");
+      if (!canvas) return;
+      const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (reducedMotion) return;
+
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      let width = 0;
+      let height = 0;
+      let dpr = 1;
+      let nodes = [];
+      let rafId = null;
+      const pointer = { x: -9999, y: -9999, active: false };
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        width = window.innerWidth;
+        height = window.innerHeight;
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const count = Math.max(28, Math.min(68, Math.floor((width * height) / 24000)));
+        nodes = Array.from({ length: count }, () => ({
+          x: Math.random() * width,
+          y: Math.random() * height,
+          vx: (Math.random() - 0.5) * 0.42,
+          vy: (Math.random() - 0.5) * 0.42,
+          r: 1.2 + Math.random() * 1.8,
+          alpha: 0.28 + Math.random() * 0.45
+        }));
+      }
+
+      function draw() {
+        ctx.clearRect(0, 0, width, height);
+        const linkDist = 148;
+        const pointerDist = 190;
+
+        for (let i = 0; i < nodes.length; i++) {
+          const n = nodes[i];
+          n.x += n.vx;
+          n.y += n.vy;
+
+          if (n.x < -20) n.x = width + 20;
+          else if (n.x > width + 20) n.x = -20;
+          if (n.y < -20) n.y = height + 20;
+          else if (n.y > height + 20) n.y = -20;
+
+          if (pointer.active) {
+            const dx = pointer.x - n.x;
+            const dy = pointer.y - n.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < pointerDist && dist > 1) {
+              const alpha = (1 - dist / pointerDist) * 0.34;
+              ctx.beginPath();
+              ctx.moveTo(n.x, n.y);
+              ctx.lineTo(pointer.x, pointer.y);
+              ctx.strokeStyle = `rgba(56, 189, 248, ${alpha.toFixed(3)})`;
+              ctx.lineWidth = 1;
+              ctx.stroke();
+            }
+          }
+
+          for (let j = i + 1; j < nodes.length; j++) {
+            const m = nodes[j];
+            const dist = Math.hypot(n.x - m.x, n.y - m.y);
+            if (dist < linkDist) {
+              const alpha = (1 - dist / linkDist) * 0.22;
+              ctx.beginPath();
+              ctx.moveTo(n.x, n.y);
+              ctx.lineTo(m.x, m.y);
+              ctx.strokeStyle = `rgba(147, 197, 253, ${alpha.toFixed(3)})`;
+              ctx.lineWidth = 0.85;
+              ctx.stroke();
+            }
+          }
+
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(186, 230, 253, ${n.alpha.toFixed(2)})`;
+          ctx.fill();
+        }
+
+        rafId = requestAnimationFrame(draw);
+      }
+
+      window.addEventListener("resize", resize);
+      window.addEventListener("pointermove", (e) => {
+        pointer.x = e.clientX;
+        pointer.y = e.clientY;
+        pointer.active = true;
+      }, { passive: true });
+      window.addEventListener("pointerleave", () => { pointer.active = false; });
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden && rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        } else if (!document.hidden && !rafId) {
+          rafId = requestAnimationFrame(draw);
+        }
+      });
+
+      resize();
+      rafId = requestAnimationFrame(draw);
     })();
   </script>
 </body>
